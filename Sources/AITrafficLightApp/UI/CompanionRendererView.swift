@@ -11,12 +11,6 @@ enum DuoduoActionKey: String {
 struct MascotActionSprites {
     let run: [NSImage]
     let dance: [NSImage]
-    let think: [NSImage]
-    let pour: [NSImage]
-    let code: [NSImage]
-    let nap: [NSImage]
-    let music: [NSImage]
-    let stretch: [NSImage]
 }
 
 enum CompanionSpriteStore {
@@ -141,23 +135,7 @@ enum CompanionSpriteStore {
     private static func loadActionSet(prefix: String) -> MascotActionSprites {
         let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
         let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }
-        let hasExtended = (prefix == "sc")
-        let think = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_think_\($0)") } : []
-        let pour = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_pour_\($0)") } : []
-        let code = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_code_\($0)") } : []
-        let nap = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_nap_\($0)") } : []
-        let music = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_music_\($0)") } : []
-        let stretch = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_stretch_\($0)") } : []
-        return MascotActionSprites(
-            run: run,
-            dance: dance,
-            think: think,
-            pour: pour,
-            code: code,
-            nap: nap,
-            music: music,
-            stretch: stretch
-        )
+        return MascotActionSprites(run: run, dance: dance)
     }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
@@ -293,13 +271,13 @@ struct CompanionRendererView: View {
                     landLayer.translateBy(x: w * 0.5, y: s * 0.56 + dropY)
                     landLayer.scaleBy(x: scaleX, y: scaleY)
                     landLayer.translateBy(x: -w * 0.5, y: -s * 0.56)
-                    drawActiveCompanion(ctx: &landLayer, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost, pokeAge: pokeAge)
+                    drawActiveCompanion(ctx: &landLayer, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
                 }
 
                 // Foreground theme-matched sparkle / heart / pixel / splash burst!
                 drawBoxArrivalParticles(ctx: &ctx, cx: w * 0.5, cy: s * 0.50, s: s, progress: lp, theme: theme, isUrgent: isUrgentLanding)
             } else {
-                drawActiveCompanion(ctx: &ctx, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost, pokeAge: pokeAge)
+                drawActiveCompanion(ctx: &ctx, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
             }
 
             if pokeBoost > 0.02 {
@@ -308,7 +286,7 @@ struct CompanionRendererView: View {
         }
     }
 
-    private func drawActiveCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, poke: Double, pokeAge: Double) {
+    private func drawActiveCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, poke: Double) {
         switch theme {
         case .minimalCat:
             drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
@@ -321,7 +299,7 @@ struct CompanionRendererView: View {
         case .deepseekWhale:
             drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
         case .silverCoffee:
-            drawSilverCoffee(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke, pokeAge: pokeAge)
+            drawSilverCoffee(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
         }
     }
 
@@ -680,102 +658,49 @@ struct CompanionRendererView: View {
             )
 
         case .silverCoffee:
-            // Pure-white specialty takeaway cup with deep espresso sleeve & smooth rising steam while 银咖君 runs laps!
+            // Steaming espresso coffee cup + frosted silver sparkle while 银咖君 runs laps around the island!
             let cx = w * 0.5
-            let u = max(0.62, min(1.05, s / 26.0))
-            let cy = s * 0.58 + CGFloat(sin(t * 2.2)) * 0.75 * u
-            let glowR: CGFloat = 12.8 * u
+            let cy = s * 0.56 + CGFloat(sin(t * 2.4)) * 0.9
+            let glowR: CGFloat = 13.0
             ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.82, width: glowR * 2, height: glowR * 1.64)),
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.8, width: glowR * 2, height: glowR * 1.6)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 0.94, green: 0.72, blue: 0.44).opacity(0.32), Color(red: 0.80, green: 0.87, blue: 0.96).opacity(0.14), .clear]),
+                    Gradient(colors: [Color(red: 0.86, green: 0.62, blue: 0.40).opacity(0.38), Color(red: 0.78, green: 0.85, blue: 0.95).opacity(0.18), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: 1,
                     endRadius: glowR
                 )
             )
-
-            let topW: CGFloat = 10.6 * u
-            let botW: CGFloat = 7.6 * u
-            let bodyH: CGFloat = 10.2 * u
-            let rimY = cy - bodyH * 0.48
-            let baseY = cy + bodyH * 0.52
-            let lidTopY = rimY - 0.9 * u
-
-            // Grounding hairline
-            var ground = Path()
-            ground.move(to: CGPoint(x: cx - 5.8 * u, y: baseY + 1.2 * u))
-            ground.addLine(to: CGPoint(x: cx + 5.8 * u, y: baseY + 1.2 * u))
-            ctx.stroke(ground, with: .color(Color.white.opacity(0.30)), style: StrokeStyle(lineWidth: max(0.75, 0.9 * u), lineCap: .round))
-
-            // Tapered specialty white paper cup body
-            var cupBody = Path()
-            cupBody.move(to: CGPoint(x: cx - topW * 0.5, y: rimY + 1.8 * u))
-            cupBody.addLine(to: CGPoint(x: cx + topW * 0.5, y: rimY + 1.8 * u))
-            cupBody.addLine(to: CGPoint(x: cx + botW * 0.5, y: baseY))
-            cupBody.addLine(to: CGPoint(x: cx - botW * 0.5, y: baseY))
-            cupBody.closeSubpath()
+            // Ceramic mug body + C-handle
+            let mugRect = CGRect(x: cx - 5.8, y: cy - 1.2, width: 10.6, height: 8.2)
+            let mugPath = Path(roundedRect: mugRect, cornerRadius: 2.6)
+            ctx.fill(mugPath, with: .color(Color(red: 0.98, green: 0.96, blue: 0.93)))
+            ctx.stroke(mugPath, with: .color(Color(red: 0.30, green: 0.20, blue: 0.14).opacity(0.85)), lineWidth: 0.95)
+            // Espresso surface inside rim
             ctx.fill(
-                cupBody,
-                with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.99, green: 0.99, blue: 0.98), Color(red: 0.87, green: 0.87, blue: 0.86)]),
-                    startPoint: CGPoint(x: cx - topW * 0.5, y: rimY),
-                    endPoint: CGPoint(x: cx + topW * 0.5, y: baseY)
-                )
+                Path(ellipseIn: CGRect(x: cx - 4.4, y: cy - 0.6, width: 7.8, height: 2.2)),
+                with: .color(Color(red: 0.28, green: 0.16, blue: 0.10))
             )
-
-            // Wrapped deep-espresso heat sleeve + warm amber live dot
-            ctx.drawLayer { innerCtx in
-                innerCtx.clip(to: cupBody)
-                let sy0 = rimY + 4.1 * u
-                let sy1 = baseY - 1.9 * u
-                let sleeve = CGRect(x: cx - topW * 0.6, y: sy0, width: topW * 1.2, height: sy1 - sy0)
-                innerCtx.fill(
-                    Path(sleeve),
-                    with: .linearGradient(
-                        Gradient(colors: [Color(red: 0.33, green: 0.28, blue: 0.24), Color(red: 0.22, green: 0.19, blue: 0.16)]),
-                        startPoint: CGPoint(x: cx - topW * 0.5, y: sy0),
-                        endPoint: CGPoint(x: cx + topW * 0.5, y: sy1)
-                    )
-                )
-                let dotR = 1.18 * u * CGFloat(1.0 + 0.10 * sin(t * 3.2))
-                let dotY = (sy0 + sy1) * 0.5
-                innerCtx.fill(
-                    Path(ellipseIn: CGRect(x: cx - dotR, y: dotY - dotR, width: dotR * 2, height: dotR * 2)),
-                    with: .color(Color(red: 0.98, green: 0.78, blue: 0.44))
-                )
-            }
-
-            // 2-tier pure white overhanging sip lid
-            let lidBase = CGRect(x: cx - (topW * 0.5 + 0.9 * u), y: rimY + 0.5 * u, width: topW + 1.8 * u, height: 1.55 * u)
-            ctx.fill(Path(roundedRect: lidBase, cornerRadius: 0.7 * u), with: .color(Color(white: 0.97)))
-            let lidTop = CGRect(x: cx - (topW * 0.5 - 0.3 * u), y: lidTopY, width: topW - 0.6 * u, height: 1.5 * u)
-            ctx.fill(Path(roundedRect: lidTop, cornerRadius: 0.65 * u), with: .color(.white))
-
-            // 3 silky rising white steam curls with continuous bell-curve fade
-            for idx in 0..<3 {
-                let offset = CGFloat(idx - 1) * 2.7 * u
-                let phase = t * 2.5 + Double(idx) * 1.15
-                let rawRise = (t * 0.50 + Double(idx) * 0.333).truncatingRemainder(dividingBy: 1.0)
-                let rise = rawRise < 0 ? rawRise + 1.0 : rawRise
-                let sx = cx + offset
-                let y0 = lidTopY - 0.9 * u - CGFloat(rise) * 1.6 * u
-                let curlH = (4.4 + CGFloat(idx == 1 ? 1.2 : 0)) * u
-                let y1 = y0 - curlH
+            // Mug handle
+            var handle = Path()
+            handle.addArc(center: CGPoint(x: cx + 4.8, y: cy + 2.8), radius: 2.5, startAngle: .degrees(-75), endAngle: .degrees(75), clockwise: false)
+            ctx.stroke(handle, with: .color(Color(red: 0.96, green: 0.94, blue: 0.90)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            // 2 gently waving warm coffee steam lines
+            for idx in 0..<2 {
+                let sx = cx - 2.2 + CGFloat(idx) * 3.8
+                let phase = t * 3.0 + Double(idx) * 1.2
                 var steam = Path()
-                steam.move(to: CGPoint(x: sx, y: y0))
+                steam.move(to: CGPoint(x: sx, y: cy - 2.2))
                 steam.addCurve(
-                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 0.95 * u, y: y1),
-                    control1: CGPoint(x: sx - 1.1 * u, y: y0 - curlH * 0.36),
-                    control2: CGPoint(x: sx + 1.1 * u, y: y0 - curlH * 0.72)
+                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.1, y: cy - 7.8),
+                    control1: CGPoint(x: sx - 1.3, y: cy - 4.0),
+                    control2: CGPoint(x: sx + 1.3, y: cy - 6.0)
                 )
-                let alpha = pow(sin(rise * .pi), 1.35) * 0.78
-                if alpha > 0.02 {
-                    ctx.stroke(steam, with: .color(Color.white.opacity(alpha)), style: StrokeStyle(lineWidth: max(0.75, 0.95 * u), lineCap: .round))
-                }
+                let sa = 0.52 + 0.36 * sin(phase)
+                ctx.stroke(steam, with: .color(Color(red: 1.0, green: 0.94, blue: 0.84).opacity(sa)), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
             }
             // Frosted silver mini sparkle echoing his silver-tipped hair
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + 7.6 * u, y: lidTopY - 2.6 * u), radius: 2.2 * u, color: Color(red: 0.86, green: 0.91, blue: 1.0).opacity(0.90), t: t * 1.5)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + 7.8, y: cy - 5.2), radius: 2.4, color: Color(red: 0.86, green: 0.91, blue: 1.0).opacity(0.90), t: t * 1.5)
         }
     }
 
@@ -2205,152 +2130,16 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 6. 银咖君 (Hand-Drawn Chibi Silver-Frosted Coffee Developer — 7x 4-Frame Story Suite)
+    // MARK: - 6. 银咖君 (Hand-Drawn Chibi Silver-Frosted Coffee Developer)
 
-    private func pick4FrameStory(
-        frames: [NSImage],
-        progress p: Double,
-        fallback: NSImage,
-        peakLift: CGFloat = 0.032
-    ) -> BlendedSpritePick {
-        guard frames.count >= 4 else {
-            return BlendedSpritePick(sprite: fallback, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-        }
-        let cp = min(max(p, 0), 0.9999)
-        let cuts: [Double] = [0.24, 0.48, 0.76, 1.0]
-        let fadeW: Double = 0.06
-        var start: Double = 0
-        for idx in 0..<4 {
-            let end = cuts[idx]
-            if cp < end || idx == 3 {
-                let dur = max(0.01, end - start)
-                let localF = min(1, max(0, (cp - start) / dur))
-                let timeLeft = end - cp
-                let nextIdx = idx < 3 ? idx + 1 : idx
-                let blend = (idx < 3 && timeLeft < fadeW) ? (1.0 - max(0, timeLeft / fadeW)) : 0
-                let lift: CGFloat = (idx == 2)
-                    ? CGFloat(sin(localF * .pi)) * peakLift
-                    : CGFloat(sin(localF * .pi)) * (peakLift * 0.42)
-                let pop: Double = (idx == 2 && localF < 0.25) ? (1.0 - localF / 0.25) * 0.55 : 0
-                return BlendedSpritePick(
-                    sprite: frames[idx],
-                    nextSprite: blend > 0 ? frames[nextIdx] : nil,
-                    blend: blend,
-                    liftRatio: lift,
-                    popPulse: pop
-                )
-            }
-            start = end
-        }
-        return BlendedSpritePick(sprite: frames[3], nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-    }
-
-    private func selectSilverCoffeeFrame(
-        base: NSImage,
-        actions: MascotActionSprites,
-        mood: IslandMood,
-        t: Double,
-        poke: Double,
-        pokeAge: Double
-    ) -> BlendedSpritePick {
-        // 1. Click-to-poke cycles cleanly across all 7 hand-drawn 4-frame stories (3.6s full story playback)
-        let storyDuration = 3.6
-        if pokeAge >= 0 && pokeAge < storyDuration {
-            let slot = pokeNonce <= 1 ? 1 : (((pokeNonce - 1) % 7) + 1)
-            let seq: [NSImage] = switch slot {
-            case 1: actions.dance
-            case 2: actions.think
-            case 3: actions.pour
-            case 4: actions.code
-            case 5: actions.music
-            case 6: actions.stretch
-            default: actions.nap
-            }
-            if seq.count >= 4 {
-                let p = pokeAge / storyDuration
-                let initialHop = poke > 0 ? CGFloat(sin(poke * .pi)) * 0.055 : 0
-                let picked = pick4FrameStory(frames: seq, progress: p, fallback: base, peakLift: 0.036)
-                return BlendedSpritePick(
-                    sprite: picked.sprite,
-                    nextSprite: picked.nextSprite,
-                    blend: picked.blend,
-                    liftRatio: picked.liftRatio + initialHop,
-                    popPulse: max(picked.popPulse, poke * 0.65)
-                )
-            }
-        }
-
-        // 2. Mood-matched 4-frame story choreography
-        switch mood {
-        case .idle:
-            // Calm resting rotation: sleep portrait -> drowsy nap/startle -> headphones groove -> big stretch
-            let cycle = 14.4
-            let mod = t.truncatingRemainder(dividingBy: cycle)
-            let pos = mod < 0 ? mod + cycle : mod
-            if pos < 3.8 {
-                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-            } else if pos < 7.4, actions.nap.count >= 4 {
-                return pick4FrameStory(frames: actions.nap, progress: (pos - 3.8) / 3.6, fallback: base, peakLift: 0.026)
-            } else if pos < 11.0, actions.music.count >= 4 {
-                return pick4FrameStory(frames: actions.music, progress: (pos - 7.4) / 3.6, fallback: base, peakLift: 0.024)
-            } else if actions.stretch.count >= 4 {
-                return pick4FrameStory(frames: actions.stretch, progress: (pos - 11.0) / 3.4, fallback: base, peakLift: 0.030)
-            }
-            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-
-        case .working:
-            if allowExcursionHandoff {
-                let mod = t.truncatingRemainder(dividingBy: IslandExcursionClock.cycleDuration)
-                let c = mod < 0 ? mod + IslandExcursionClock.cycleDuration : mod
-                let lapIdx = abs(Int(floor(t / IslandExcursionClock.cycleDuration)))
-                let homeSeq = (lapIdx % 2 == 0) ? actions.pour : actions.code
-                if c < IslandExcursionClock.homeDuration, homeSeq.count >= 4 {
-                    return pick4FrameStory(frames: homeSeq, progress: c / IslandExcursionClock.homeDuration, fallback: base, peakLift: 0.026)
-                }
-                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-            } else {
-                let cycle = 10.8
-                let mod = t.truncatingRemainder(dividingBy: cycle)
-                let pos = mod < 0 ? mod + cycle : mod
-                if pos < 3.6, actions.pour.count >= 4 {
-                    return pick4FrameStory(frames: actions.pour, progress: pos / 3.6, fallback: base, peakLift: 0.026)
-                } else if pos < 7.2, actions.code.count >= 4 {
-                    return pick4FrameStory(frames: actions.code, progress: (pos - 3.6) / 3.6, fallback: base, peakLift: 0.026)
-                } else if actions.think.count >= 4 {
-                    return pick4FrameStory(frames: actions.think, progress: (pos - 7.2) / 3.6, fallback: base, peakLift: 0.028)
-                }
-            }
-            return selectFullBodyMascotFrame(base: base, actions: actions, mood: mood, t: t, poke: poke)
-
-        case .attention:
-            if actions.think.count >= 4 {
-                let cycle = 3.2
-                let mod = t.truncatingRemainder(dividingBy: cycle)
-                let pos = mod < 0 ? mod + cycle : mod
-                return pick4FrameStory(frames: actions.think, progress: pos / cycle, fallback: base, peakLift: 0.032)
-            }
-            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
-
-        case .done:
-            if actions.dance.count >= 4 {
-                let cycle = 3.8
-                let mod = t.truncatingRemainder(dividingBy: cycle)
-                let pos = mod < 0 ? mod + cycle : mod
-                return pick4FrameStory(frames: actions.dance, progress: pos / cycle, fallback: base, peakLift: 0.028)
-            }
-            return selectFullBodyMascotFrame(base: base, actions: actions, mood: mood, t: t, poke: poke)
-        }
-    }
-
-    private func drawSilverCoffee(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double, pokeAge: Double) {
+    private func drawSilverCoffee(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         guard let baseSprite = CompanionSpriteStore.scSprites[mood] ?? CompanionSpriteStore.scSprites[.done] else { return }
-        let pick = selectSilverCoffeeFrame(
+        let pick = selectFullBodyMascotFrame(
             base: baseSprite,
             actions: CompanionSpriteStore.scActions,
             mood: mood,
             t: t,
-            poke: poke,
-            pokeAge: pokeAge
+            poke: poke
         )
         let m = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
         let cx = w * 0.5 + m.offsetX

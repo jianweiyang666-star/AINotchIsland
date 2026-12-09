@@ -1213,29 +1213,7 @@ private func drawFullBodyMascotExcursion(
         case .dance(let dp):
             // Expressive 120Hz hand-waving & star-jumping ("手舞足蹈 / 蹦蹦跳跳") with smooth beat crossfade & groove physics!
             flipX = 1
-            if actions.music.count >= 4 && actions.dance.count >= 4 {
-                // SilverCoffee 7-action suite: rotate smooth grounded 4-frame stories on excursion pit stops!
-                let stopIndex = abs(Int(floor(t / 7.5))) % 4
-                let storySeq: [NSImage] = switch stopIndex {
-                case 0: actions.music
-                case 1: actions.dance
-                case 2: actions.stretch.count >= 4 ? actions.stretch : actions.dance
-                default: actions.think.count >= 4 ? actions.think : actions.music
-                }
-                let stepPos = min(3.999, max(0, dp * 4.0))
-                let idx = min(3, max(0, Int(floor(stepPos))))
-                let frac = stepPos - floor(stepPos)
-                sprite = storySeq[idx]
-                if idx < 3 && frac > 0.72 {
-                    nextSprite = storySeq[idx + 1]
-                    blend = (frac - 0.72) / 0.28
-                }
-                let groove = CGFloat(sin(frac * .pi))
-                liftY += (idx == 2 ? groove * 3.0 : groove * 1.4)
-                scaleX = 1.0 + groove * 0.025
-                scaleY = 1.0 - groove * 0.022
-                tiltRad = sin(dp * .pi * 2.0) * 0.048
-            } else if actions.dance.count >= 4 {
+            if actions.dance.count >= 4 {
                 let sequence = [0, 1, 3, 2, 0, 1, 2, 3]
                 let stepPos = dp * Double(sequence.count)
                 let beatIdx = min(sequence.count - 1, max(0, Int(floor(stepPos))))

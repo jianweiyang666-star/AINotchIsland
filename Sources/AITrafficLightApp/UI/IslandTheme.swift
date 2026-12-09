@@ -172,7 +172,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "点我亮星芒 · 支持 8 大 AI Agent 平台监控"
         case .appleAura: return "点我干杯互动 · 支持 8 大 AI Agent 平台监控"
         case .deepseekWhale: return "点我投喂互动 · 支持 8 大 AI Agent 平台监控"
-        case .silverCoffee: return "点我互动解锁 7 套手绘动作 · 银发手绘专属桌宠皮肤"
+        case .silverCoffee: return "点我干杯互动 · 银发手绘专属桌宠皮肤"
         }
     }
 
@@ -190,16 +190,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .deepseekWhale:
             pool = ["像素少了，饭量可不会少！🍚", "来杯鲸鱼热咖啡，元气满格 ☕", "鲸鱼娘随时待命陪你写代码！✨"]
         case .silverCoffee:
-            pool = [
-                "来口深烘美式，代码思路瞬间在线 ☕",
-                "推一下眼镜，灵感灯泡叮一下就亮 💡",
-                "银咖君现磨手冲中，香味飘出来啦 🫖",
-                "指尖起飞，全力敲代码中 💻",
-                "戴上耳机，听首歌松口气 🎧",
-                "伸个大懒腰，满血复活啦 ✨",
-                "差点打盹，扶眼镜继续帮你盯 👀"
-            ]
-            return pool[max(0, count - 1) % pool.count]
+            pool = ["来口深烘美式，代码思路瞬间在线 ☕", "推一下眼镜，灵感灯泡叮一下就亮 💡", "刚跑完步活动筋骨，随时陪你开干 ✨"]
         }
         return pool[abs(count) % pool.count]
     }

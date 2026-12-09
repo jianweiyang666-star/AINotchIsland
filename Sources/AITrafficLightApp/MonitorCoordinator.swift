@@ -448,7 +448,6 @@ public final class MonitorCoordinator: ObservableObject {
         pokeNonce += 1
         isPokeActive = true
         pokeToastText = theme.pokeMessage(count: pokeNonce)
-        let toastDuration: TimeInterval = (theme == .silverCoffee) ? 3.6 : 2.2
         pokeClearTask?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
@@ -456,7 +455,7 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         pokeClearTask = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + toastDuration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
 
         pokeActiveEndTask?.cancel()
         let activeWork = DispatchWorkItem { [weak self] in
@@ -465,7 +464,7 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         pokeActiveEndTask = activeWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + toastDuration + 0.25, execute: activeWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.45, execute: activeWork)
     }
 
     /// Detects macOS Low Power Mode or unplugged battery power (IOKit.ps, 0 permissions).

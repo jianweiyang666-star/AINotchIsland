@@ -1718,10 +1718,7 @@
     lastPokeTime = performance.now() / 1000;
     const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
     const nextCount = (state.pokeNonce || 0) + 1;
-    const pokeIdx = state.theme === 'silverCoffee'
-      ? Math.max(0, nextCount - 1) % theme.pokes.length
-      : nextCount % theme.pokes.length;
-    showToast(theme.pokes[pokeIdx], state.theme === 'silverCoffee' ? 3600 : 2200);
+    showToast(theme.pokes[nextCount % theme.pokes.length]);
     api.pokeCompanion();
   });
 
@@ -1803,7 +1800,7 @@
     // - Battery: steady ~60 FPS integer divisor (zero 3:2 pulldown judder)
     // - AC active: 1:1 VSync up to 165Hz, smoothly capped at 120 FPS on 240Hz/360Hz monitors
     const displayHz = Math.max(60, Math.round(Number(state.displayRefreshHz) || 60));
-    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3.8 && arrivalAge > 3;
+    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3 && arrivalAge > 3;
     const stride = isCalmIdle
       ? Math.max(1, Math.floor(displayHz / 28))
       : (state.isOnBattery
