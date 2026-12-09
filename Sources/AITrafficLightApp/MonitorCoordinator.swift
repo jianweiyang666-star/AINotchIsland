@@ -69,6 +69,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var isIslandVisible: Bool = true
     @Published public private(set) var pokeNonce: Int = 0
     @Published public private(set) var pokeToastText: String? = nil
+    @Published public private(set) var isPokeActive: Bool = false
     @Published public private(set) var lastUpdated: Date?
     @Published public private(set) var jumpedTaskKey: String?
     @Published public private(set) var claudeHookErrorMessage: String?
@@ -117,6 +118,7 @@ public final class MonitorCoordinator: ObservableObject {
     private var pendingRefresh = false
     private var stateEpoch: UInt64 = 0
     private var pokeClearTask: DispatchWorkItem?
+    private var pokeActiveEndTask: DispatchWorkItem?
     private var greenFirstSeenAt: [String: Date] = [:]
     private var frontmostTarget: FrontmostTarget? = nil
     private var activeViewingStartedAt: Date? = nil
@@ -167,9 +169,11 @@ public final class MonitorCoordinator: ObservableObject {
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
-        if let rawTheme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey),
-           let savedTheme = IslandTheme(rawValue: rawTheme) {
-            self.theme = savedTheme
+        if let rawTheme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey) {
+            let normalizedRaw = rawTheme == "lxjFarmer" ? IslandTheme.silverCoffee.rawValue : rawTheme
+            if let savedTheme = IslandTheme(rawValue: normalizedRaw) {
+                self.theme = savedTheme
+            }
         }
         if UserDefaults.standard.object(forKey: Self.hoverExpandDefaultsKey) != nil {
             self.hoverToExpand = UserDefaults.standard.bool(forKey: Self.hoverExpandDefaultsKey)
@@ -442,7 +446,9 @@ public final class MonitorCoordinator: ObservableObject {
 
     public func pokeCompanion() {
         pokeNonce += 1
+        isPokeActive = true
         pokeToastText = theme.pokeMessage(count: pokeNonce)
+        let toastDuration: TimeInterval = (theme == .silverCoffee) ? 3.6 : 2.2
         pokeClearTask?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
@@ -450,7 +456,16 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         pokeClearTask = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + toastDuration, execute: work)
+
+        pokeActiveEndTask?.cancel()
+        let activeWork = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.isPokeActive = false
+            }
+        }
+        pokeActiveEndTask = activeWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + toastDuration + 0.25, execute: activeWork)
     }
 
     /// Detects macOS Low Power Mode or unplugged battery power (IOKit.ps, 0 permissions).
@@ -474,12 +489,15 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     /// Smart adaptive VSync interval:
-    /// - 60Hz MacBook Air: always 1:1 native 60 FPS
-    /// - 120Hz MacBook Pro (AC): 120 FPS active, 60 FPS calm idle
-    /// - Battery / Low Power Mode: rock-solid 60 FPS lock (2:1 VSync on 120Hz, 0 judder)
+    /// - Calm idle (compact, no active poke): 30 FPS (0.033s) to halve idle GPU & battery draw
+    /// - 60Hz MacBook Air: native 60 FPS when active
+    /// - 120Hz MacBook Pro (AC): 120 FPS active, 60 FPS on battery / Low Power Mode
     /// - 240Hz/360Hz external displays: smoothly capped at 120 FPS (2:1 / 3:1 VSync)
     public func animationTimelineInterval(for mood: IslandMood) -> TimeInterval? {
         let maxHz = max(60, displayMaxRefreshRate)
+        if mood == .idle && !isPokeActive && !isDrawerOpen {
+            return 0.033
+        }
         if mood == .idle || isPowerSavingDisplay {
             return maxHz <= 65 ? nil : 0.0155
         }
@@ -522,6 +540,11 @@ public final class MonitorCoordinator: ObservableObject {
     public func stop() {
         pollTimer?.cancel()
         pollTimer = nil
+        pokeClearTask?.cancel()
+        pokeClearTask = nil
+        pokeActiveEndTask?.cancel()
+        pokeActiveEndTask = nil
+        isPokeActive = false
         autoReadCheckWorkItem?.cancel()
         autoReadCheckWorkItem = nil
         if let observer = powerStateObserver {

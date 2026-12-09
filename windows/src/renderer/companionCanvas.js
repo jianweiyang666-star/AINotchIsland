@@ -12,8 +12,8 @@
     return img;
   }
 
-  function loadActionPack(prefix) {
-    return {
+  function loadActionPack(prefix, hasExtended = false) {
+    const pack = {
       idle: loadSprite(`${prefix}_idle`),
       working: loadSprite(`${prefix}_working`),
       attention: loadSprite(`${prefix}_attention`),
@@ -21,9 +21,18 @@
       run: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_run_${i}`)),
       dance: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_dance_${i}`)),
     };
+    if (hasExtended) {
+      pack.think = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_think_${i}`));
+      pack.pour = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_pour_${i}`));
+      pack.code = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_code_${i}`));
+      pack.nap = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_nap_${i}`));
+      pack.music = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_music_${i}`));
+      pack.stretch = [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_stretch_${i}`));
+    }
+    return pack;
   }
 
-  // Preload all 56 sprites (Duoduo x8 + 4 AI model skins x12 each)
+  // Preload all sprites (Duoduo x8 + 4 AI model skins x12 + SilverCoffee x36)
   const SPRITES = {
     minimalCat: {
       idle: loadSprite('duoduo_idle'),
@@ -39,8 +48,34 @@
     mochiGhost: loadActionPack('gemini'),
     appleAura: loadActionPack('claude'),
     deepseekWhale: loadActionPack('whale'),
-    lxjFarmer: loadActionPack('lxj'),
+    silverCoffee: loadActionPack('sc', true),
   };
+
+  // Cached canvas layout sizes via ResizeObserver to eliminate per-frame getBoundingClientRect() reflows
+  const canvasSizeCache = new WeakMap();
+  const canvasResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const rect = entry.contentRect;
+          if (rect && rect.width > 0 && rect.height > 0) {
+            canvasSizeCache.set(entry.target, { width: rect.width, height: rect.height });
+          }
+        }
+      })
+    : null;
+
+  function getCachedCanvasSize(canvas) {
+    let cached = canvasSizeCache.get(canvas);
+    if (!cached || cached.width <= 0 || cached.height <= 0) {
+      const rect = canvas.getBoundingClientRect();
+      cached = { width: rect.width, height: rect.height };
+      if (cached.width > 0 && cached.height > 0) {
+        canvasSizeCache.set(canvas, cached);
+        if (canvasResizeObserver) canvasResizeObserver.observe(canvas);
+      }
+    }
+    return cached;
+  }
 
   function isImgReady(img) {
     return img && img.complete && img.naturalWidth > 0;
@@ -317,47 +352,112 @@
       ctx.beginPath();
       ctx.arc(cx + 2.5, wy - 5.5 - dropP * 4.5, 1.15, 0, Math.PI * 2);
       ctx.fill();
-    } else if (themeId === 'lxjFarmer') {
-      // Authentic LaoXiangJi VI A-44 #13 steaming soup bowl emblem while the paper-cut hen roams!
-      const by = cy + Math.sin(t * 2.4) * 0.9;
-      const g = ctx.createRadialGradient(cx, by, 1, cx, by, 13);
-      g.addColorStop(0, 'rgba(16, 200, 108, 0.40)');
-      g.addColorStop(0.6, 'rgba(255, 214, 92, 0.14)');
-      g.addColorStop(1, 'rgba(16, 200, 108, 0)');
+    } else if (themeId === 'silverCoffee') {
+      // Pure-white specialty takeaway cup with deep espresso heat sleeve & smooth rising steam!
+      const u = Math.max(0.65, Math.min(1.08, s / 26));
+      const by = cy + 1.2 * u + Math.sin(t * 2.2) * 0.75 * u;
+      const glowR = 13 * u;
+      const g = ctx.createRadialGradient(cx, by, 1, cx, by, glowR);
+      g.addColorStop(0, 'rgba(240, 184, 112, 0.34)');
+      g.addColorStop(0.6, 'rgba(204, 222, 245, 0.14)');
+      g.addColorStop(1, 'rgba(220, 158, 102, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.ellipse(cx, by, 13, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, by, glowR, glowR * 0.82, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.save();
-      ctx.translate(cx, by);
-      ctx.fillStyle = '#12bc62';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 0.9;
+      const topW = 10.6 * u;
+      const botW = 7.6 * u;
+      const bodyH = 10.2 * u;
+      const rimY = by - bodyH * 0.48;
+      const baseY = by + bodyH * 0.52;
+      const lidTopY = rimY - 0.9 * u;
+
+      // Grounding hairline
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+      ctx.lineWidth = Math.max(0.75, 0.9 * u);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-7.8, 0.5);
-      ctx.lineTo(7.8, 0.5);
-      ctx.lineTo(5.6, 5.2);
-      ctx.lineTo(2.8, 6.6);
-      ctx.lineTo(-2.8, 6.6);
-      ctx.lineTo(-5.6, 5.2);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(cx - 5.8 * u, baseY + 1.2 * u);
+      ctx.lineTo(cx + 5.8 * u, baseY + 1.2 * u);
       ctx.stroke();
 
-      for (let i = 0; i < 3; i += 1) {
-        const sx = (i - 1) * 3.8;
-        const ph = t * 3.2 + i * 0.9;
-        const sa = 0.55 + 0.38 * Math.sin(ph);
-        ctx.strokeStyle = `rgba(198, 255, 218, ${sa.toFixed(3)})`;
-        ctx.lineWidth = 1.35;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(sx, -1.2);
-        ctx.bezierCurveTo(sx - 1.4, -3.4, sx + 1.4, -5.4, sx + Math.sin(ph) * 1.2, -7.6);
-        ctx.stroke();
-      }
+      // Tapered pure-white specialty paper cup body
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx - topW * 0.5, rimY + 1.8 * u);
+      ctx.lineTo(cx + topW * 0.5, rimY + 1.8 * u);
+      ctx.lineTo(cx + botW * 0.5, baseY);
+      ctx.lineTo(cx - botW * 0.5, baseY);
+      ctx.closePath();
+      const bodyGrad = ctx.createLinearGradient(cx - topW * 0.5, rimY, cx + topW * 0.5, baseY);
+      bodyGrad.addColorStop(0, '#fcfcfa');
+      bodyGrad.addColorStop(1, '#dededc');
+      ctx.fillStyle = bodyGrad;
+      ctx.fill();
+
+      // Wrapped deep-espresso heat sleeve + warm amber live dot clipped inside body
+      ctx.clip();
+      const sy0 = rimY + 4.1 * u;
+      const sy1 = baseY - 1.9 * u;
+      const sleeveGrad = ctx.createLinearGradient(cx - topW * 0.5, sy0, cx + topW * 0.5, sy1);
+      sleeveGrad.addColorStop(0, '#54473d');
+      sleeveGrad.addColorStop(1, '#383029');
+      ctx.fillStyle = sleeveGrad;
+      ctx.fillRect(cx - topW * 0.6, sy0, topW * 1.2, sy1 - sy0);
+
+      const dotR = 1.18 * u * (1 + 0.10 * Math.sin(t * 3.2));
+      const dotY = (sy0 + sy1) * 0.5;
+      ctx.fillStyle = '#fac770';
+      ctx.beginPath();
+      ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
+
+      // 2-tier pure white overhanging sip lid
+      ctx.fillStyle = '#f7f7f7';
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(cx - (topW * 0.5 + 0.9 * u), rimY + 0.5 * u, topW + 1.8 * u, 1.55 * u, 0.7 * u);
+      } else {
+        ctx.rect(cx - (topW * 0.5 + 0.9 * u), rimY + 0.5 * u, topW + 1.8 * u, 1.55 * u);
+      }
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(cx - (topW * 0.5 - 0.3 * u), lidTopY, topW - 0.6 * u, 1.5 * u, 0.65 * u);
+      } else {
+        ctx.rect(cx - (topW * 0.5 - 0.3 * u), lidTopY, topW - 0.6 * u, 1.5 * u);
+      }
+      ctx.fill();
+
+      // 3 silky rising white steam curls with smooth bell-curve fade
+      for (let i = 0; i < 3; i += 1) {
+        const offset = (i - 1) * 2.7 * u;
+        const phase = t * 2.5 + i * 1.15;
+        let rise = (t * 0.50 + i * 0.333) % 1.0;
+        if (rise < 0) rise += 1.0;
+        const sx = cx + offset;
+        const y0 = lidTopY - 0.9 * u - rise * 1.6 * u;
+        const curlH = (4.4 + (i === 1 ? 1.2 : 0)) * u;
+        const y1 = y0 - curlH;
+        const alpha = Math.pow(Math.sin(rise * Math.PI), 1.35) * 0.78;
+        if (alpha > 0.02) {
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.75, 0.95 * u);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(sx, y0);
+          ctx.bezierCurveTo(
+            sx - 1.1 * u, y0 - curlH * 0.36,
+            sx + 1.1 * u, y0 - curlH * 0.72,
+            sx + Math.sin(phase) * 0.95 * u, y1
+          );
+          ctx.stroke();
+        }
+      }
+      drawStar(ctx, cx + 7.6 * u, lidTopY - 2.6 * u, 2.2 * u, 'rgba(219, 232, 255, 0.90)');
     }
 
     ctx.restore();
@@ -445,7 +545,39 @@
     return { img: segments[0].img, nextImg: null, blend: 0, lift: 0, pop: 0 };
   }
 
-  function pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff) {
+  function pick4FrameStory(frames, p, fallback, peakLift = 0.032) {
+    if (!frames || frames.length < 4) {
+      return { img: fallback, nextImg: null, blend: 0, lift: 0, pop: 0 };
+    }
+    const cp = Math.min(Math.max(p, 0), 0.9999);
+    const cuts = [0.24, 0.48, 0.76, 1.0];
+    const fadeW = 0.06;
+    let start = 0;
+    for (let idx = 0; idx < 4; idx += 1) {
+      const end = cuts[idx];
+      if (cp < end || idx === 3) {
+        const dur = Math.max(0.01, end - start);
+        const localF = Math.min(1, Math.max(0, (cp - start) / dur));
+        const timeLeft = end - cp;
+        const blend = (idx < 3 && timeLeft < fadeW) ? (1 - Math.max(0, timeLeft / fadeW)) : 0;
+        const lift = idx === 2
+          ? Math.sin(localF * Math.PI) * peakLift
+          : Math.sin(localF * Math.PI) * (peakLift * 0.42);
+        const pop = (idx === 2 && localF < 0.25) ? (1 - localF / 0.25) * 0.55 : 0;
+        return {
+          img: frames[idx],
+          nextImg: blend > 0 ? frames[idx + 1] : null,
+          blend,
+          lift,
+          pop,
+        };
+      }
+      start = end;
+    }
+    return { img: frames[3], nextImg: null, blend: 0, lift: 0, pop: 0 };
+  }
+
+  function pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff, pokeAge = 99) {
     if (themeId === 'minimalCat') {
       const d = SPRITES.minimalCat;
       if (poke > 0.12) return { img: d.jump, nextImg: null, blend: 0, lift: Math.sin(poke * Math.PI) * 0.12, pop: poke };
@@ -493,6 +625,67 @@
 
     const pack = SPRITES[themeId] || SPRITES.pixelPet;
     const base = pack[mood] || pack.idle;
+
+    // 7x 4-frame hand-drawn story choreography for 银咖君 (silverCoffee)
+    if (themeId === 'silverCoffee' && pack.think && pack.pour && pack.code) {
+      const storyDuration = 3.6;
+      if (pokeAge >= 0 && pokeAge < storyDuration) {
+        const slot = pokeNonce <= 1 ? 1 : (((pokeNonce - 1) % 7) + 1);
+        const seqMap = [null, pack.dance, pack.think, pack.pour, pack.code, pack.music, pack.stretch, pack.nap];
+        const seq = seqMap[slot] || pack.dance;
+        if (seq && seq.length >= 4) {
+          const picked = pick4FrameStory(seq, pokeAge / storyDuration, base, 0.036);
+          const hop = poke > 0 ? Math.sin(poke * Math.PI) * 0.055 : 0;
+          return {
+            img: picked.img,
+            nextImg: picked.nextImg,
+            blend: picked.blend,
+            lift: picked.lift + hop,
+            pop: Math.max(picked.pop, poke * 0.65),
+          };
+        }
+      }
+
+      if (mood === 'idle') {
+        const cycle = 14.4;
+        const pos = ((t % cycle) + cycle) % cycle;
+        if (pos < 3.8) return { img: base, nextImg: null, blend: 0, lift: 0, pop: 0 };
+        if (pos < 7.4) return pick4FrameStory(pack.nap, (pos - 3.8) / 3.6, base, 0.026);
+        if (pos < 11.0) return pick4FrameStory(pack.music, (pos - 7.4) / 3.6, base, 0.024);
+        return pick4FrameStory(pack.stretch, (pos - 11.0) / 3.4, base, 0.030);
+      }
+
+      if (mood === 'working') {
+        if (allowExcursionHandoff) {
+          let c = t % ExcursionClock.cycleDuration;
+          if (c < 0) c += ExcursionClock.cycleDuration;
+          const lapIdx = Math.abs(Math.floor(t / ExcursionClock.cycleDuration));
+          const homeSeq = (lapIdx % 2 === 0) ? pack.pour : pack.code;
+          if (c < ExcursionClock.homeDuration) {
+            return pick4FrameStory(homeSeq, c / ExcursionClock.homeDuration, base, 0.026);
+          }
+          return { img: base, nextImg: null, blend: 0, lift: 0, pop: 0 };
+        }
+        const cycle = 10.8;
+        const pos = ((t % cycle) + cycle) % cycle;
+        if (pos < 3.6) return pick4FrameStory(pack.pour, pos / 3.6, base, 0.026);
+        if (pos < 7.2) return pick4FrameStory(pack.code, (pos - 3.6) / 3.6, base, 0.026);
+        return pick4FrameStory(pack.think, (pos - 7.2) / 3.6, base, 0.028);
+      }
+
+      if (mood === 'attention') {
+        const cycle = 3.2;
+        const pos = ((t % cycle) + cycle) % cycle;
+        return pick4FrameStory(pack.think, pos / cycle, base, 0.032);
+      }
+
+      if (mood === 'done') {
+        const cycle = 3.8;
+        const pos = ((t % cycle) + cycle) % cycle;
+        return pick4FrameStory(pack.dance, pos / cycle, base, 0.028);
+      }
+    }
+
     if (poke > 0.12 && pack.dance && pack.dance.length >= 4) {
       return {
         img: pack.dance[Math.abs(pokeNonce) % pack.dance.length],
@@ -558,7 +751,7 @@
       allowExcursionHandoff, isVerticalSide = false, dockMode = 'topEdge', pokeNonce,
     } = opts;
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCachedCanvasSize(canvas);
     if (rect.width <= 0 || rect.height <= 0) return;
 
     const targetW = Math.round(rect.width * dpr);
@@ -591,7 +784,7 @@
       : null;
     const landingP = moodLanding !== null ? moodLanding : clockLanding;
 
-    const pick = pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff);
+    const pick = pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff, pokeAge);
 
     const popElastic = Math.sin((pick.pop || 0) * Math.PI) * 0.05;
     let offsetX = 0;
@@ -720,26 +913,30 @@
     });
 
     if (mood === 'attention') {
-      drawAlertBadge(ctx, cx + s * 0.34, cy - s * 0.30, s * 0.115, t);
+      const badgeX = themeId === 'silverCoffee' ? cx - s * 0.34 : cx + s * 0.34;
+      drawAlertBadge(ctx, badgeX, cy - s * 0.30, s * 0.115, t);
+      if (themeId === 'silverCoffee') {
+        drawStar(ctx, cx + s * 0.36, cy - s * 0.35, s * 0.065, '#ffe28a');
+      }
     } else if (mood === 'done') {
       drawStar(ctx, cx - s * 0.34, cy - s * 0.26, s * 0.075, '#ffd954');
       drawStar(ctx, cx + s * 0.35, cy - s * 0.30, s * 0.07, '#4ef2a6');
-    } else if (themeId === 'lxjFarmer' && mood === 'idle') {
-      // Rising warm chicken-soup steam wisps
+    } else if (themeId === 'silverCoffee' && mood === 'idle') {
+      // Sleeping sprite already carries hand-drawn zZz — accent with a soft frosted-silver dream sparkle
+      drawStar(ctx, cx - s * 0.34, cy - s * 0.28, s * 0.056, 'rgba(205, 220, 245, 0.78)');
+    } else if (themeId === 'silverCoffee' && mood === 'working') {
+      // Gentle warm coffee steam wisp + silver focus sparkle
       for (let i = 0; i < 2; i += 1) {
-        const p = (t * 0.55 + i * 0.5) % 1.0;
-        const sx = cx + s * (i === 0 ? 0.10 : 0.22) + Math.sin(t * 2.8 + i * 1.7) * s * 0.03;
-        const sy = cy - s * (0.12 + p * 0.28);
-        const rr = s * (0.040 + p * 0.032);
-        ctx.fillStyle = `rgba(255, 245, 214, ${(Math.sin(p * Math.PI) * 0.42).toFixed(3)})`;
+        const p = (t * 0.60 + i * 0.5) % 1.0;
+        const sx = cx + portraitFlipX * s * (i === 0 ? 0.24 : 0.30) + Math.sin(t * 2.8 + i * 1.7) * s * 0.025;
+        const sy = cy - s * (0.04 + p * 0.26);
+        const rr = s * (0.032 + p * 0.024);
+        ctx.fillStyle = `rgba(255, 243, 220, ${(Math.sin(p * Math.PI) * 0.38).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(sx, sy, rr, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (themeId === 'lxjFarmer' && mood === 'working') {
-      // Magnifying glass emerald-gold inspection glint
-      drawStar(ctx, cx - portraitFlipX * s * 0.28, cy - s * 0.24, s * 0.07, '#ffd65c');
-      drawStar(ctx, cx + portraitFlipX * s * 0.34, cy - s * 0.30, s * 0.055, '#4ef2a6');
+      drawStar(ctx, cx - portraitFlipX * s * 0.32, cy - s * 0.30, s * 0.062, '#d4e2fa');
     }
 
     if (poke > 0.03) {
@@ -983,41 +1180,60 @@
         echoY = 1.4;
         echoOpacity = 0.14;
       } else if (isDancing) {
-        const seq = [0, 1, 3, 2, 0, 1, 2, 3];
-        const stepPos = danceProgress * seq.length;
-        const idx = Math.min(seq.length - 1, Math.max(0, Math.floor(stepPos)));
-        const nextIdx = (idx + 1) % seq.length;
-        const frac = stepPos - Math.floor(stepPos);
-        const sIdx = seq[idx];
-        const nextSIdx = seq[nextIdx];
-        img = pack.dance[sIdx] || fallback;
-        if (frac > 0.76 && nextSIdx !== sIdx) {
-          nextImg = pack.dance[nextSIdx] || fallback;
-          blend = (frac - 0.76) / 0.24;
-        }
-        const arrivalElastic = Math.exp(-frac * 7.5) * Math.sin(frac * Math.PI * 3);
-        if (sIdx === 0) {
-          const arc = Math.sin(frac * Math.PI);
-          liftY += arc * 9.0;
-          const landSq = frac > 0.80 ? Math.sin(((frac - 0.80) / 0.20) * Math.PI) : 0;
-          scaleX = 1 - arc * 0.055 + landSq * 0.075;
-          scaleY = 1 + arc * 0.072 - landSq * 0.068;
-          tiltRad = Math.sin(frac * Math.PI * 2) * 0.055;
-          echoY = arc * 2.6;
-          echoOpacity = arc * 0.14;
-          isStarJumpBeat = true;
-        } else if (sIdx === 1 || sIdx === 2) {
-          const waveArc = Math.sin(frac * Math.PI);
-          liftY += waveArc * 2.8;
-          scaleX = 1 + arrivalElastic * 0.055;
-          scaleY = 1 - arrivalElastic * 0.050 + waveArc * 0.025;
-          tiltRad = (sIdx === 1 ? -1 : 1) * (0.045 + waveArc * 0.042);
+        if (pack.music && pack.music.length >= 4 && pack.dance && pack.dance.length >= 4) {
+          // SilverCoffee 7-action suite: smooth grounded 4-frame pit-stop stories
+          const stopIdx = Math.abs(Math.floor(t / 7.5)) % 4;
+          const storySeq = [pack.music, pack.dance, pack.stretch || pack.dance, pack.think || pack.music][stopIdx];
+          const stepPos = Math.min(3.999, Math.max(0, danceProgress * 4));
+          const idx = Math.min(3, Math.max(0, Math.floor(stepPos)));
+          const frac = stepPos - Math.floor(stepPos);
+          img = storySeq[idx] || fallback;
+          if (idx < 3 && frac > 0.72) {
+            nextImg = storySeq[idx + 1] || fallback;
+            blend = (frac - 0.72) / 0.28;
+          }
+          const groove = Math.sin(frac * Math.PI);
+          liftY += idx === 2 ? groove * 3.0 : groove * 1.4;
+          scaleX = 1 + groove * 0.025;
+          scaleY = 1 - groove * 0.022;
+          tiltRad = Math.sin(danceProgress * Math.PI * 2) * 0.048;
         } else {
-          const bounce = Math.abs(Math.sin(frac * Math.PI * 2));
-          liftY += bounce * 2.2;
-          scaleX = 1 + (1 - bounce) * 0.045;
-          scaleY = 1 - (1 - bounce) * 0.042;
-          tiltRad = Math.sin(frac * Math.PI * 2) * 0.070;
+          const seq = [0, 1, 3, 2, 0, 1, 2, 3];
+          const stepPos = danceProgress * seq.length;
+          const idx = Math.min(seq.length - 1, Math.max(0, Math.floor(stepPos)));
+          const nextIdx = (idx + 1) % seq.length;
+          const frac = stepPos - Math.floor(stepPos);
+          const sIdx = seq[idx];
+          const nextSIdx = seq[nextIdx];
+          img = pack.dance[sIdx] || fallback;
+          if (frac > 0.76 && nextSIdx !== sIdx) {
+            nextImg = pack.dance[nextSIdx] || fallback;
+            blend = (frac - 0.76) / 0.24;
+          }
+          const arrivalElastic = Math.exp(-frac * 7.5) * Math.sin(frac * Math.PI * 3);
+          if (sIdx === 0) {
+            const arc = Math.sin(frac * Math.PI);
+            liftY += arc * 9.0;
+            const landSq = frac > 0.80 ? Math.sin(((frac - 0.80) / 0.20) * Math.PI) : 0;
+            scaleX = 1 - arc * 0.055 + landSq * 0.075;
+            scaleY = 1 + arc * 0.072 - landSq * 0.068;
+            tiltRad = Math.sin(frac * Math.PI * 2) * 0.055;
+            echoY = arc * 2.6;
+            echoOpacity = arc * 0.14;
+            isStarJumpBeat = true;
+          } else if (sIdx === 1 || sIdx === 2) {
+            const waveArc = Math.sin(frac * Math.PI);
+            liftY += waveArc * 2.8;
+            scaleX = 1 + arrivalElastic * 0.055;
+            scaleY = 1 - arrivalElastic * 0.050 + waveArc * 0.025;
+            tiltRad = (sIdx === 1 ? -1 : 1) * (0.045 + waveArc * 0.042);
+          } else {
+            const bounce = Math.abs(Math.sin(frac * Math.PI * 2));
+            liftY += bounce * 2.2;
+            scaleX = 1 + (1 - bounce) * 0.045;
+            scaleY = 1 - (1 - bounce) * 0.042;
+            tiltRad = Math.sin(frac * Math.PI * 2) * 0.070;
+          }
         }
       } else {
         // High-refresh fluid running: 10.5 FPS stride + 38% optical micro-crossfade
@@ -1145,9 +1361,18 @@
     ctx.restore();
   }
 
+  function clearExcursionCanvas(canvas) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
   window.CompanionCanvas = {
     ExcursionClock,
     renderStageCanvas,
     renderExcursionCanvas,
+    clearExcursionCanvas,
   };
 })();

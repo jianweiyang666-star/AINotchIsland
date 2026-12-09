@@ -17,6 +17,10 @@ function defaultClineRoots() {
     { hostId: 'code', dir: 'Code' },
     { hostId: 'cursor', dir: 'Cursor' },
     { hostId: 'code-insiders', dir: 'Code - Insiders' },
+    { hostId: 'windsurf', dir: 'Windsurf' },
+    { hostId: 'trae', dir: 'Trae' },
+    { hostId: 'antigravity', dir: 'Antigravity' },
+    { hostId: 'vscodium', dir: 'VSCodium' },
   ];
   const flavors = [
     { extId: 'saoudrizwan.claude-dev', flavorName: 'Cline' },
@@ -88,7 +92,14 @@ class ClineMonitor {
       const rawTitle = item.titleIndex.get(item.taskId) || summary.firstTaskText;
       const title = cleanTitle(rawTitle, `${item.root.flavorName} 任务`);
 
-      const hostSuffix = item.root.hostId === 'cursor' ? ' · Cursor' : '';
+      const hostLabelMap = {
+        cursor: ' · Cursor',
+        windsurf: ' · Windsurf',
+        trae: ' · Trae',
+        antigravity: ' · Antigravity',
+        vscodium: ' · VSCodium',
+      };
+      const hostSuffix = hostLabelMap[item.root.hostId] || '';
       const projectName = `${item.root.flavorName}${hostSuffix}`;
       const flavorSlug = item.root.flavorName.toLowerCase().replace(/\s+/g, '');
       const convId = `${item.root.hostId}:${flavorSlug}:${item.taskId}`;

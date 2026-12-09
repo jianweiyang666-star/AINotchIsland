@@ -501,6 +501,7 @@ html, body {
   justify-content: center;
   font-size: 11px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   color: transparent;
   cursor: pointer;
@@ -534,6 +535,10 @@ html, body {
 
 .traffic-dot:hover {
   transform: scale(1.12);
+}
+
+.traffic-dot:active {
+  transform: scale(0.92);
 }
 
 .traffic-dot.red {
@@ -2031,6 +2036,22 @@ html, body {
   border-color: rgba(84, 170, 255, 0.5);
   background: rgba(84, 170, 255, 0.22);
   color: #93ccff;
+}
+
+.foot-icon-btn:active,
+.foot-btn:active,
+.theme-chip:active,
+.usage-strip:active,
+.filter-pill:active,
+.collapse-btn:active {
+  transform: scale(0.95);
+}
+
+#usage-strip-total,
+.usage-pop-big,
+.usage-pop-val,
+.usage-pop-cost {
+  font-variant-numeric: tabular-nums;
 }
 
 .hidden {

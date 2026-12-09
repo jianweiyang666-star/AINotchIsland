@@ -51,7 +51,9 @@ enum IslandMetrics {
         // Ensure enough vertical room so popovers never clip even with 0 tasks
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
             ? 262
-            : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
+            : (coordinator.isUsagePopoverOpen
+                ? 226
+                : (coordinator.isPlatformPickerOpen ? 126 : 0))
         let listHeight = max(baseListHeight, minPopoverHeight)
         // Exact sum of expandedContent chrome:
         // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
@@ -617,7 +619,7 @@ struct DynamicIslandView: View {
                 }
                 .frame(width: 54, height: 54)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileScaleButtonStyle())
             .help("点一点互动～")
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1055,7 +1057,9 @@ struct DynamicIslandView: View {
         let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
             ? 262
-            : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
+            : (coordinator.isUsagePopoverOpen
+                ? 226
+                : (coordinator.isPlatformPickerOpen ? 126 : 0))
         let viewportHeight = max(baseHeight, minPopoverHeight)
         let isScrollable = items.count >= 3
 
@@ -1285,10 +1289,14 @@ struct DynamicIslandView: View {
             : (coordinator.isBudgetWarning ? Color.orange : Color(red: 0.45, green: 0.86, blue: 1.0))
 
         return Button {
+            let willOpen = !coordinator.isUsagePopoverOpen
             withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
                 coordinator.isPlatformPickerOpen = false
                 coordinator.isPushSettingsOpen = false
-                coordinator.isUsagePopoverOpen.toggle()
+                coordinator.isUsagePopoverOpen = willOpen
+            }
+            if willOpen {
+                coordinator.refreshNow(forceUsage: true)
             }
         } label: {
             HStack(spacing: 7) {
@@ -1298,6 +1306,8 @@ struct DynamicIslandView: View {
 
                 Text("今日 \(totalText)")
                     .font(.system(size: 10.4, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(.white.opacity(0.92))
                     .fixedSize(horizontal: true, vertical: true)
 
@@ -2101,6 +2111,7 @@ private struct UpstreamLightPillButton: View {
                             Text(count > 99 ? "99+" : "\(count)")
                                 .font(.system(size: compact ? 10.5 : 11.5, weight: .heavy, design: .rounded))
                                 .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                                 .foregroundStyle(numberColor)
@@ -2119,7 +2130,7 @@ private struct UpstreamLightPillButton: View {
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileScaleButtonStyle())
         .help(helpText)
         .onHover { hovering in
             isHovered = hovering
@@ -2334,5 +2345,14 @@ private struct IslandTaskRow: View {
         if seconds < 3600 { return "\(seconds / 60)分钟前" }
         if seconds < 86_400 { return "\(seconds / 3600)小时前" }
         return "\(seconds / 86_400)天前"
+    }
+}
+
+private struct TactileScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.18, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }

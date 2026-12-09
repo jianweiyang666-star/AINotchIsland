@@ -11,6 +11,12 @@ enum DuoduoActionKey: String {
 struct MascotActionSprites {
     let run: [NSImage]
     let dance: [NSImage]
+    let think: [NSImage]
+    let pour: [NSImage]
+    let code: [NSImage]
+    let nap: [NSImage]
+    let music: [NSImage]
+    let stretch: [NSImage]
 }
 
 enum CompanionSpriteStore {
@@ -28,13 +34,13 @@ enum CompanionSpriteStore {
     static let geminiSprites: [IslandMood: NSImage] = loadSet(prefix: "gemini")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
-    static let lxjSprites: [IslandMood: NSImage] = loadSet(prefix: "lxj")
+    static let scSprites: [IslandMood: NSImage] = loadSet(prefix: "sc")
 
     static let gptActions: MascotActionSprites = loadActionSet(prefix: "gpt")
     static let geminiActions: MascotActionSprites = loadActionSet(prefix: "gemini")
     static let claudeActions: MascotActionSprites = loadActionSet(prefix: "claude")
     static let whaleActions: MascotActionSprites = loadActionSet(prefix: "whale")
-    static let lxjActions: MascotActionSprites = loadActionSet(prefix: "lxj")
+    static let scActions: MascotActionSprites = loadActionSet(prefix: "sc")
 
     static func avatarImage(for theme: IslandTheme) -> NSImage? {
         switch theme {
@@ -48,8 +54,8 @@ enum CompanionSpriteStore {
             return claudeSprites[.done] ?? claudeSprites[.working]
         case .deepseekWhale:
             return whaleSprites[.done] ?? whaleSprites[.working]
-        case .lxjFarmer:
-            return lxjSprites[.done] ?? lxjSprites[.working]
+        case .silverCoffee:
+            return scSprites[.done] ?? scSprites[.working]
         }
     }
 
@@ -64,7 +70,7 @@ enum CompanionSpriteStore {
         _ = geminiActions
         _ = claudeActions
         _ = whaleActions
-        _ = lxjActions
+        _ = scActions
     }
 
     static func prewarmAvatars() {
@@ -135,7 +141,23 @@ enum CompanionSpriteStore {
     private static func loadActionSet(prefix: String) -> MascotActionSprites {
         let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
         let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }
-        return MascotActionSprites(run: run, dance: dance)
+        let hasExtended = (prefix == "sc")
+        let think = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_think_\($0)") } : []
+        let pour = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_pour_\($0)") } : []
+        let code = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_code_\($0)") } : []
+        let nap = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_nap_\($0)") } : []
+        let music = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_music_\($0)") } : []
+        let stretch = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_stretch_\($0)") } : []
+        return MascotActionSprites(
+            run: run,
+            dance: dance,
+            think: think,
+            pour: pour,
+            code: code,
+            nap: nap,
+            music: music,
+            stretch: stretch
+        )
     }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
@@ -271,13 +293,13 @@ struct CompanionRendererView: View {
                     landLayer.translateBy(x: w * 0.5, y: s * 0.56 + dropY)
                     landLayer.scaleBy(x: scaleX, y: scaleY)
                     landLayer.translateBy(x: -w * 0.5, y: -s * 0.56)
-                    drawActiveCompanion(ctx: &landLayer, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
+                    drawActiveCompanion(ctx: &landLayer, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost, pokeAge: pokeAge)
                 }
 
                 // Foreground theme-matched sparkle / heart / pixel / splash burst!
                 drawBoxArrivalParticles(ctx: &ctx, cx: w * 0.5, cy: s * 0.50, s: s, progress: lp, theme: theme, isUrgent: isUrgentLanding)
             } else {
-                drawActiveCompanion(ctx: &ctx, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
+                drawActiveCompanion(ctx: &ctx, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost, pokeAge: pokeAge)
             }
 
             if pokeBoost > 0.02 {
@@ -286,7 +308,7 @@ struct CompanionRendererView: View {
         }
     }
 
-    private func drawActiveCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, poke: Double) {
+    private func drawActiveCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, poke: Double, pokeAge: Double) {
         switch theme {
         case .minimalCat:
             drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
@@ -298,8 +320,8 @@ struct CompanionRendererView: View {
             drawAppleAura(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
         case .deepseekWhale:
             drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
-        case .lxjFarmer:
-            drawLxjFarmer(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .silverCoffee:
+            drawSilverCoffee(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke, pokeAge: pokeAge)
         }
     }
 
@@ -313,7 +335,7 @@ struct CompanionRendererView: View {
         case .mochiGhost: return (Color(red: 0.36, green: 0.58, blue: 1.0), Color(red: 0.74, green: 0.48, blue: 1.0))
         case .appleAura: return (Color(red: 0.98, green: 0.62, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.52))
         case .deepseekWhale: return (Color(red: 0.26, green: 0.86, blue: 1.0), Color(red: 0.34, green: 0.54, blue: 1.0))
-        case .lxjFarmer: return (Color(red: 0.08, green: 0.82, blue: 0.44), Color(red: 1.0, green: 0.84, blue: 0.36))
+        case .silverCoffee: return (Color(red: 0.90, green: 0.69, blue: 0.48), Color(red: 0.80, green: 0.86, blue: 0.94))
         }
     }
 
@@ -657,45 +679,103 @@ struct CompanionRendererView: View {
                 with: .color(Color(red: 0.52, green: 0.90, blue: 1.0).opacity(dropAlpha))
             )
 
-        case .lxjFarmer:
-            // Authentic LaoXiangJi VI A-44 #13 steaming soup bowl emblem while the paper-cut hen roams!
+        case .silverCoffee:
+            // Pure-white specialty takeaway cup with deep espresso sleeve & smooth rising steam while 银咖君 runs laps!
             let cx = w * 0.5
-            let cy = s * 0.56 + CGFloat(sin(t * 2.4)) * 0.9
-            let glowR: CGFloat = 13.0
+            let u = max(0.62, min(1.05, s / 26.0))
+            let cy = s * 0.58 + CGFloat(sin(t * 2.2)) * 0.75 * u
+            let glowR: CGFloat = 12.8 * u
             ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.8, width: glowR * 2, height: glowR * 1.6)),
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.82, width: glowR * 2, height: glowR * 1.64)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 0.06, green: 0.78, blue: 0.42).opacity(0.40), Color(red: 1.0, green: 0.84, blue: 0.38).opacity(0.14), .clear]),
+                    Gradient(colors: [Color(red: 0.94, green: 0.72, blue: 0.44).opacity(0.32), Color(red: 0.80, green: 0.87, blue: 0.96).opacity(0.14), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: 1,
                     endRadius: glowR
                 )
             )
-            // Geometric paper-cut soup bowl (A-44 #13)
-            var bowl = Path()
-            bowl.move(to: CGPoint(x: cx - 7.8, y: cy + 0.5))
-            bowl.addLine(to: CGPoint(x: cx + 7.8, y: cy + 0.5))
-            bowl.addLine(to: CGPoint(x: cx + 5.6, y: cy + 5.2))
-            bowl.addLine(to: CGPoint(x: cx + 2.8, y: cy + 6.6))
-            bowl.addLine(to: CGPoint(x: cx - 2.8, y: cy + 6.6))
-            bowl.addLine(to: CGPoint(x: cx - 5.6, y: cy + 5.2))
-            bowl.closeSubpath()
-            ctx.fill(bowl, with: .color(Color(red: 0.07, green: 0.74, blue: 0.39)))
-            ctx.stroke(bowl, with: .color(Color.white.opacity(0.82)), lineWidth: 0.9)
-            // 3 live waving soup steam lines rising above the bowl
-            for idx in 0..<3 {
-                let sx = cx + CGFloat(idx - 1) * 3.8
-                let phase = t * 3.2 + Double(idx) * 0.9
-                var steam = Path()
-                steam.move(to: CGPoint(x: sx, y: cy - 1.2))
-                steam.addCurve(
-                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.2, y: cy - 7.6),
-                    control1: CGPoint(x: sx - 1.4, y: cy - 3.4),
-                    control2: CGPoint(x: sx + 1.4, y: cy - 5.4)
+
+            let topW: CGFloat = 10.6 * u
+            let botW: CGFloat = 7.6 * u
+            let bodyH: CGFloat = 10.2 * u
+            let rimY = cy - bodyH * 0.48
+            let baseY = cy + bodyH * 0.52
+            let lidTopY = rimY - 0.9 * u
+
+            // Grounding hairline
+            var ground = Path()
+            ground.move(to: CGPoint(x: cx - 5.8 * u, y: baseY + 1.2 * u))
+            ground.addLine(to: CGPoint(x: cx + 5.8 * u, y: baseY + 1.2 * u))
+            ctx.stroke(ground, with: .color(Color.white.opacity(0.30)), style: StrokeStyle(lineWidth: max(0.75, 0.9 * u), lineCap: .round))
+
+            // Tapered specialty white paper cup body
+            var cupBody = Path()
+            cupBody.move(to: CGPoint(x: cx - topW * 0.5, y: rimY + 1.8 * u))
+            cupBody.addLine(to: CGPoint(x: cx + topW * 0.5, y: rimY + 1.8 * u))
+            cupBody.addLine(to: CGPoint(x: cx + botW * 0.5, y: baseY))
+            cupBody.addLine(to: CGPoint(x: cx - botW * 0.5, y: baseY))
+            cupBody.closeSubpath()
+            ctx.fill(
+                cupBody,
+                with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.99, green: 0.99, blue: 0.98), Color(red: 0.87, green: 0.87, blue: 0.86)]),
+                    startPoint: CGPoint(x: cx - topW * 0.5, y: rimY),
+                    endPoint: CGPoint(x: cx + topW * 0.5, y: baseY)
                 )
-                let sa = 0.55 + 0.38 * sin(phase)
-                ctx.stroke(steam, with: .color(Color(red: 0.78, green: 1.0, blue: 0.86).opacity(sa)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            )
+
+            // Wrapped deep-espresso heat sleeve + warm amber live dot
+            ctx.drawLayer { innerCtx in
+                innerCtx.clip(to: cupBody)
+                let sy0 = rimY + 4.1 * u
+                let sy1 = baseY - 1.9 * u
+                let sleeve = CGRect(x: cx - topW * 0.6, y: sy0, width: topW * 1.2, height: sy1 - sy0)
+                innerCtx.fill(
+                    Path(sleeve),
+                    with: .linearGradient(
+                        Gradient(colors: [Color(red: 0.33, green: 0.28, blue: 0.24), Color(red: 0.22, green: 0.19, blue: 0.16)]),
+                        startPoint: CGPoint(x: cx - topW * 0.5, y: sy0),
+                        endPoint: CGPoint(x: cx + topW * 0.5, y: sy1)
+                    )
+                )
+                let dotR = 1.18 * u * CGFloat(1.0 + 0.10 * sin(t * 3.2))
+                let dotY = (sy0 + sy1) * 0.5
+                innerCtx.fill(
+                    Path(ellipseIn: CGRect(x: cx - dotR, y: dotY - dotR, width: dotR * 2, height: dotR * 2)),
+                    with: .color(Color(red: 0.98, green: 0.78, blue: 0.44))
+                )
             }
+
+            // 2-tier pure white overhanging sip lid
+            let lidBase = CGRect(x: cx - (topW * 0.5 + 0.9 * u), y: rimY + 0.5 * u, width: topW + 1.8 * u, height: 1.55 * u)
+            ctx.fill(Path(roundedRect: lidBase, cornerRadius: 0.7 * u), with: .color(Color(white: 0.97)))
+            let lidTop = CGRect(x: cx - (topW * 0.5 - 0.3 * u), y: lidTopY, width: topW - 0.6 * u, height: 1.5 * u)
+            ctx.fill(Path(roundedRect: lidTop, cornerRadius: 0.65 * u), with: .color(.white))
+
+            // 3 silky rising white steam curls with continuous bell-curve fade
+            for idx in 0..<3 {
+                let offset = CGFloat(idx - 1) * 2.7 * u
+                let phase = t * 2.5 + Double(idx) * 1.15
+                let rawRise = (t * 0.50 + Double(idx) * 0.333).truncatingRemainder(dividingBy: 1.0)
+                let rise = rawRise < 0 ? rawRise + 1.0 : rawRise
+                let sx = cx + offset
+                let y0 = lidTopY - 0.9 * u - CGFloat(rise) * 1.6 * u
+                let curlH = (4.4 + CGFloat(idx == 1 ? 1.2 : 0)) * u
+                let y1 = y0 - curlH
+                var steam = Path()
+                steam.move(to: CGPoint(x: sx, y: y0))
+                steam.addCurve(
+                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 0.95 * u, y: y1),
+                    control1: CGPoint(x: sx - 1.1 * u, y: y0 - curlH * 0.36),
+                    control2: CGPoint(x: sx + 1.1 * u, y: y0 - curlH * 0.72)
+                )
+                let alpha = pow(sin(rise * .pi), 1.35) * 0.78
+                if alpha > 0.02 {
+                    ctx.stroke(steam, with: .color(Color.white.opacity(alpha)), style: StrokeStyle(lineWidth: max(0.75, 0.95 * u), lineCap: .round))
+                }
+            }
+            // Frosted silver mini sparkle echoing his silver-tipped hair
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + 7.6 * u, y: lidTopY - 2.6 * u), radius: 2.2 * u, color: Color(red: 0.86, green: 0.91, blue: 1.0).opacity(0.90), t: t * 1.5)
         }
     }
 
@@ -2125,35 +2205,171 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 6. 老乡鸡抱鸡场长 (Authentic VI Paper-Cut Farmer + Chicken Excursion)
+    // MARK: - 6. 银咖君 (Hand-Drawn Chibi Silver-Frosted Coffee Developer — 7x 4-Frame Story Suite)
 
-    private func drawLxjFarmer(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        guard let baseSprite = CompanionSpriteStore.lxjSprites[mood] ?? CompanionSpriteStore.lxjSprites[.done] else { return }
-        let pick = selectFullBodyMascotFrame(
+    private func pick4FrameStory(
+        frames: [NSImage],
+        progress p: Double,
+        fallback: NSImage,
+        peakLift: CGFloat = 0.032
+    ) -> BlendedSpritePick {
+        guard frames.count >= 4 else {
+            return BlendedSpritePick(sprite: fallback, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+        }
+        let cp = min(max(p, 0), 0.9999)
+        let cuts: [Double] = [0.24, 0.48, 0.76, 1.0]
+        let fadeW: Double = 0.06
+        var start: Double = 0
+        for idx in 0..<4 {
+            let end = cuts[idx]
+            if cp < end || idx == 3 {
+                let dur = max(0.01, end - start)
+                let localF = min(1, max(0, (cp - start) / dur))
+                let timeLeft = end - cp
+                let nextIdx = idx < 3 ? idx + 1 : idx
+                let blend = (idx < 3 && timeLeft < fadeW) ? (1.0 - max(0, timeLeft / fadeW)) : 0
+                let lift: CGFloat = (idx == 2)
+                    ? CGFloat(sin(localF * .pi)) * peakLift
+                    : CGFloat(sin(localF * .pi)) * (peakLift * 0.42)
+                let pop: Double = (idx == 2 && localF < 0.25) ? (1.0 - localF / 0.25) * 0.55 : 0
+                return BlendedSpritePick(
+                    sprite: frames[idx],
+                    nextSprite: blend > 0 ? frames[nextIdx] : nil,
+                    blend: blend,
+                    liftRatio: lift,
+                    popPulse: pop
+                )
+            }
+            start = end
+        }
+        return BlendedSpritePick(sprite: frames[3], nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+    }
+
+    private func selectSilverCoffeeFrame(
+        base: NSImage,
+        actions: MascotActionSprites,
+        mood: IslandMood,
+        t: Double,
+        poke: Double,
+        pokeAge: Double
+    ) -> BlendedSpritePick {
+        // 1. Click-to-poke cycles cleanly across all 7 hand-drawn 4-frame stories (3.6s full story playback)
+        let storyDuration = 3.6
+        if pokeAge >= 0 && pokeAge < storyDuration {
+            let slot = pokeNonce <= 1 ? 1 : (((pokeNonce - 1) % 7) + 1)
+            let seq: [NSImage] = switch slot {
+            case 1: actions.dance
+            case 2: actions.think
+            case 3: actions.pour
+            case 4: actions.code
+            case 5: actions.music
+            case 6: actions.stretch
+            default: actions.nap
+            }
+            if seq.count >= 4 {
+                let p = pokeAge / storyDuration
+                let initialHop = poke > 0 ? CGFloat(sin(poke * .pi)) * 0.055 : 0
+                let picked = pick4FrameStory(frames: seq, progress: p, fallback: base, peakLift: 0.036)
+                return BlendedSpritePick(
+                    sprite: picked.sprite,
+                    nextSprite: picked.nextSprite,
+                    blend: picked.blend,
+                    liftRatio: picked.liftRatio + initialHop,
+                    popPulse: max(picked.popPulse, poke * 0.65)
+                )
+            }
+        }
+
+        // 2. Mood-matched 4-frame story choreography
+        switch mood {
+        case .idle:
+            // Calm resting rotation: sleep portrait -> drowsy nap/startle -> headphones groove -> big stretch
+            let cycle = 14.4
+            let mod = t.truncatingRemainder(dividingBy: cycle)
+            let pos = mod < 0 ? mod + cycle : mod
+            if pos < 3.8 {
+                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+            } else if pos < 7.4, actions.nap.count >= 4 {
+                return pick4FrameStory(frames: actions.nap, progress: (pos - 3.8) / 3.6, fallback: base, peakLift: 0.026)
+            } else if pos < 11.0, actions.music.count >= 4 {
+                return pick4FrameStory(frames: actions.music, progress: (pos - 7.4) / 3.6, fallback: base, peakLift: 0.024)
+            } else if actions.stretch.count >= 4 {
+                return pick4FrameStory(frames: actions.stretch, progress: (pos - 11.0) / 3.4, fallback: base, peakLift: 0.030)
+            }
+            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+
+        case .working:
+            if allowExcursionHandoff {
+                let mod = t.truncatingRemainder(dividingBy: IslandExcursionClock.cycleDuration)
+                let c = mod < 0 ? mod + IslandExcursionClock.cycleDuration : mod
+                let lapIdx = abs(Int(floor(t / IslandExcursionClock.cycleDuration)))
+                let homeSeq = (lapIdx % 2 == 0) ? actions.pour : actions.code
+                if c < IslandExcursionClock.homeDuration, homeSeq.count >= 4 {
+                    return pick4FrameStory(frames: homeSeq, progress: c / IslandExcursionClock.homeDuration, fallback: base, peakLift: 0.026)
+                }
+                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+            } else {
+                let cycle = 10.8
+                let mod = t.truncatingRemainder(dividingBy: cycle)
+                let pos = mod < 0 ? mod + cycle : mod
+                if pos < 3.6, actions.pour.count >= 4 {
+                    return pick4FrameStory(frames: actions.pour, progress: pos / 3.6, fallback: base, peakLift: 0.026)
+                } else if pos < 7.2, actions.code.count >= 4 {
+                    return pick4FrameStory(frames: actions.code, progress: (pos - 3.6) / 3.6, fallback: base, peakLift: 0.026)
+                } else if actions.think.count >= 4 {
+                    return pick4FrameStory(frames: actions.think, progress: (pos - 7.2) / 3.6, fallback: base, peakLift: 0.028)
+                }
+            }
+            return selectFullBodyMascotFrame(base: base, actions: actions, mood: mood, t: t, poke: poke)
+
+        case .attention:
+            if actions.think.count >= 4 {
+                let cycle = 3.2
+                let mod = t.truncatingRemainder(dividingBy: cycle)
+                let pos = mod < 0 ? mod + cycle : mod
+                return pick4FrameStory(frames: actions.think, progress: pos / cycle, fallback: base, peakLift: 0.032)
+            }
+            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+
+        case .done:
+            if actions.dance.count >= 4 {
+                let cycle = 3.8
+                let mod = t.truncatingRemainder(dividingBy: cycle)
+                let pos = mod < 0 ? mod + cycle : mod
+                return pick4FrameStory(frames: actions.dance, progress: pos / cycle, fallback: base, peakLift: 0.028)
+            }
+            return selectFullBodyMascotFrame(base: base, actions: actions, mood: mood, t: t, poke: poke)
+        }
+    }
+
+    private func drawSilverCoffee(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double, pokeAge: Double) {
+        guard let baseSprite = CompanionSpriteStore.scSprites[mood] ?? CompanionSpriteStore.scSprites[.done] else { return }
+        let pick = selectSilverCoffeeFrame(
             base: baseSprite,
-            actions: CompanionSpriteStore.lxjActions,
+            actions: CompanionSpriteStore.scActions,
             mood: mood,
             t: t,
-            poke: poke
+            poke: poke,
+            pokeAge: pokeAge
         )
         let m = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
         let cx = w * 0.5 + m.offsetX
         let cy = s * 0.54 + m.offsetY
 
-        let brandEmerald = Color(red: 0.06, green: 0.76, blue: 0.40)
-        let mintGlow = Color(red: 0.28, green: 0.94, blue: 0.62)
-        let warmGold = Color(red: 1.0, green: 0.84, blue: 0.36)
-        let coralAlert = Color(red: 1.0, green: 0.32, blue: 0.40)
+        let roastAmber = Color(red: 0.88, green: 0.65, blue: 0.44)
+        let silverFrost = Color(red: 0.80, green: 0.86, blue: 0.95)
+        let bulbGold = Color(red: 1.0, green: 0.88, blue: 0.46)
+        let coralAlert = Color(red: 1.0, green: 0.34, blue: 0.40)
 
         switch mood {
         case .idle:
-            // Cozy emerald + warm chicken-soup golden glow
-            let breath = 0.22 + 0.08 * sin(t * 2.0)
+            // Warm cozy blanket cream-latte + frosted silver night aura
+            let breath = 0.22 + 0.07 * sin(t * 2.0)
             let glowR = s * 0.50
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [brandEmerald.opacity(breath), warmGold.opacity(breath * 0.45), .clear]),
+                    Gradient(colors: [roastAmber.opacity(breath), silverFrost.opacity(breath * 0.48), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.04,
                     endRadius: glowR
@@ -2161,31 +2377,31 @@ struct CompanionRendererView: View {
             )
 
         case .working:
-            // Crisp emerald inspection aura + scanning ring for magnifying-glass mode
+            // Focused warm espresso + cool silver coding glow
             let glowR = s * 0.52
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [brandEmerald.opacity(0.34), mintGlow.opacity(0.18), .clear]),
+                    Gradient(colors: [roastAmber.opacity(0.32), silverFrost.opacity(0.20), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
                 )
             )
-            let scanR = s * (0.33 + CGFloat(sin(t * 5.2)) * 0.035)
+            let focusR = s * (0.34 + CGFloat(sin(t * 4.8)) * 0.03)
             ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - scanR, y: cy - scanR * 0.88, width: scanR * 2, height: scanR * 1.76)),
-                with: .color(mintGlow.opacity(0.32)),
-                lineWidth: max(0.85, s * 0.025)
+                Path(ellipseIn: CGRect(x: cx - focusR, y: cy - focusR * 0.88, width: focusR * 2, height: focusR * 1.76)),
+                with: .color(silverFrost.opacity(0.30)),
+                lineWidth: max(0.85, s * 0.024)
             )
 
         case .attention:
-            // Dual coral + brand-emerald attention radar rings
+            // Dual coral + lightbulb-gold thinking radar rings
             let glowR = s * 0.52
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [coralAlert.opacity(0.34), brandEmerald.opacity(0.22), .clear]),
+                    Gradient(colors: [coralAlert.opacity(0.32), bulbGold.opacity(0.24), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
@@ -2202,17 +2418,17 @@ struct CompanionRendererView: View {
             )
             ctx.stroke(
                 Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
-                with: .color(mintGlow.opacity(Double(1.0 - rp2) * 0.65)),
+                with: .color(bulbGold.opacity(Double(1.0 - rp2) * 0.68)),
                 lineWidth: max(0.9, s * 0.026)
             )
 
         case .done:
-            // Rotating emerald-gold brand celebration halo!
+            // Rotating caramel-latte & silver-frost celebration halo!
             let glowR = s * 0.54
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [mintGlow.opacity(0.32), warmGold.opacity(0.24), .clear]),
+                    Gradient(colors: [roastAmber.opacity(0.30), bulbGold.opacity(0.24), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
@@ -2223,7 +2439,7 @@ struct CompanionRendererView: View {
             ctx.stroke(
                 Path(ellipseIn: auroraRect),
                 with: .conicGradient(
-                    Gradient(colors: [brandEmerald, mintGlow, warmGold, brandEmerald]),
+                    Gradient(colors: [roastAmber, bulbGold, silverFrost, roastAmber]),
                     center: CGPoint(x: cx, y: cy),
                     angle: Angle(radians: t * 2.6)
                 ),
@@ -2231,7 +2447,7 @@ struct CompanionRendererView: View {
             )
         }
 
-        let drawSide = s * (isCompactStage ? 1.05 : 1.03)
+        let drawSide = s * (isCompactStage ? 1.06 : 1.04)
         CompanionSpriteStore.drawFluidSprite(
             ctx: &ctx,
             sprite: pick.sprite,
@@ -2247,42 +2463,41 @@ struct CompanionRendererView: View {
 
         switch mood {
         case .idle:
-            // Rising warm soup steam wisps + gentle zZz
-            for i in 0..<2 {
-                let p = CGFloat((t * 0.55 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let sx = cx + s * (i == 0 ? 0.10 : 0.22) + CGFloat(sin(t * 2.8 + Double(i) * 1.7)) * s * 0.03
-                let sy = cy - s * (0.12 + p * 0.28)
-                let r = s * (0.040 + p * 0.035)
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
-                    with: .color(Color(red: 1.0, green: 0.96, blue: 0.84).opacity(Double(sin(Double(p) * .pi)) * 0.42))
-                )
-            }
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx - s * 0.30, y: cy - s * 0.26), s: s, t: t)
+            // Sleeping sprite already carries hand-drawn zZz — accent with subtle frosted silver dream star
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.056, color: silverFrost.opacity(0.75), t: t * 0.9)
 
         case .working:
-            // Magnifying-glass emerald-gold glint sparkle
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - m.facing * s * 0.28, y: cy - s * 0.24), radius: s * 0.072, color: warmGold, t: t * 1.8)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.32), radius: s * 0.056, color: mintGlow, t: t * 1.3 + 0.8)
-
-        case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.064, color: warmGold, t: t * 2.2)
-
-        case .done:
-            // Rising warm soup-pot joy puffs + brand stars
+            // Gentle rising coffee steam wisp + frosted silver coding sparkle
             for i in 0..<2 {
-                let p = CGFloat((t * 0.90 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let dx = cx + (i == 0 ? s * 0.24 : -s * 0.28) + CGFloat(sin(t * 4.5 + Double(i) * 2.0)) * s * 0.03
-                let dy = cy - s * 0.18 - p * s * 0.28
-                let dr = s * (0.045 + (1.0 - p) * 0.022)
+                let p = CGFloat((t * 0.60 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let sx = cx + m.facing * s * (i == 0 ? 0.24 : 0.30) + CGFloat(sin(t * 2.8 + Double(i) * 1.7)) * s * 0.025
+                let sy = cy - s * (0.04 + p * 0.26)
+                let r = s * (0.032 + p * 0.024)
                 ctx.fill(
-                    Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
-                    with: .color((i == 0 ? warmGold : mintGlow).opacity(Double(sin(Double(p) * .pi)) * 0.90))
+                    Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
+                    with: .color(Color(red: 1.0, green: 0.95, blue: 0.86).opacity(Double(sin(Double(p) * .pi)) * 0.38))
                 )
             }
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.082, color: warmGold, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.080, color: mintGlow, t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - m.facing * s * 0.32, y: cy - s * 0.30), radius: s * 0.062, color: silverFrost, t: t * 1.5)
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.36), radius: s * 0.068, color: bulbGold, t: t * 2.2)
+
+        case .done:
+            // Rising golden coffee-sparkle confetti & silver stars
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.92 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let dx = cx + (i == 0 ? s * 0.28 : -s * 0.30) + CGFloat(sin(t * 4.5 + Double(i) * 2.0)) * s * 0.03
+                let dy = cy - s * 0.16 - p * s * 0.28
+                let dr = s * (0.044 + (1.0 - p) * 0.022)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
+                    with: .color((i == 0 ? bulbGold : silverFrost).opacity(Double(sin(Double(p) * .pi)) * 0.92))
+                )
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.082, color: bulbGold, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.080, color: silverFrost, t: t + 0.9)
         }
     }
 
@@ -2625,7 +2840,7 @@ struct CompanionRendererView: View {
         let color: Color
         switch theme {
         case .deepseekWhale: color = Color(red: 0.45, green: 0.86, blue: 1.0)
-        case .lxjFarmer: color = Color(red: 0.14, green: 0.88, blue: 0.50)
+        case .silverCoffee: color = Color(red: 0.90, green: 0.69, blue: 0.48)
         case .appleAura: color = Color(red: 1.0, green: 0.72, blue: 0.34)
         case .mochiGhost: color = Color(red: 0.62, green: 0.52, blue: 1.0)
         case .pixelPet: color = Color(red: 0.92, green: 0.94, blue: 1.0)

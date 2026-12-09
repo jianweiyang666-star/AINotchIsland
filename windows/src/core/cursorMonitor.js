@@ -58,49 +58,78 @@ class CursorMonitor {
       ORDER BY COALESCE(lastUpdatedAt, createdAt) DESC
       LIMIT 35
     `;
-    const rows = this.sqliteReader.queryOptional(this.stateDatabasePath, headerSQL);
-    if (!rows) {
-      return (now.getTime() - this.lastSuccessfulAtMs <= this.cacheTTLMs) ? this.lastResults : [];
-    }
-
     const nowSec = now.getTime() / 1000;
     const cutoffSec = nowSec - 48 * 3600;
     const candidates = [];
-    const safeIds = [];
-
-    for (const row of rows) {
-      const cid = nonEmpty(row.composerId);
-      if (!cid || cid === 'empty-state-draft') continue;
-      const header = parseJSONObject(row.value);
-      if (header.isDraft || header.isArchived || header.isSubagent || header.isBestOfNSubcomposer) continue;
-
-      const rawList = [row.lastUpdatedAt, header.lastUpdatedAt, row.createdAt, header.createdAt];
-      const tsList = rawList
-        .map((v) => Number(v))
-        .filter((n) => Number.isFinite(n) && n > 0)
-        .map((n) => (n > 1e12 ? n / 1000 : n));
-      if (tsList.length === 0) continue;
-      const baseTs = Math.max(...tsList);
-      if (baseTs < cutoffSec) continue;
-
-      candidates.push({ id: cid, baseTs, header });
-      if (isSafeToken(cid)) safeIds.push(cid);
-    }
-
     const diskById = new Map();
-    if (safeIds.length > 0) {
-      const quoted = safeIds.slice(0, 35).map((id) => `'composerData:${id}'`).join(',');
-      const kvRows = this.sqliteReader.queryOptional(
-        this.stateDatabasePath,
-        `SELECT key, value FROM cursorDiskKV WHERE key IN (${quoted})`
-      );
-      if (kvRows) {
-        for (const kv of kvRows) {
-          const k = String(kv.key || '');
-          if (!k.startsWith('composerData:')) continue;
-          const cid = k.slice('composerData:'.length);
-          diskById.set(cid, parseJSONObject(kv.value));
+
+    const rows = this.sqliteReader.queryOptional(this.stateDatabasePath, headerSQL);
+    if (rows) {
+      const safeIds = [];
+      for (const row of rows) {
+        const cid = nonEmpty(row.composerId);
+        if (!cid || cid === 'empty-state-draft') continue;
+        const header = parseJSONObject(row.value);
+        if (header.isDraft || header.isArchived || header.isSubagent || header.isBestOfNSubcomposer) continue;
+
+        const rawList = [row.lastUpdatedAt, header.lastUpdatedAt, row.createdAt, header.createdAt];
+        const tsList = rawList
+          .map((v) => Number(v))
+          .filter((n) => Number.isFinite(n) && n > 0)
+          .map((n) => (n > 1e12 ? n / 1000 : n));
+        if (tsList.length === 0) continue;
+        const baseTs = Math.max(...tsList);
+        if (baseTs < cutoffSec) continue;
+
+        candidates.push({ id: cid, baseTs, header });
+        if (isSafeToken(cid)) safeIds.push(cid);
+      }
+
+      if (safeIds.length > 0) {
+        const quoted = safeIds.slice(0, 35).map((id) => `'composerData:${id}'`).join(',');
+        const kvRows = this.sqliteReader.queryOptional(
+          this.stateDatabasePath,
+          `SELECT key, value FROM cursorDiskKV WHERE key IN (${quoted})`
+        );
+        if (kvRows) {
+          for (const kv of kvRows) {
+            const k = String(kv.key || '');
+            if (!k.startsWith('composerData:')) continue;
+            const cid = k.slice('composerData:'.length);
+            diskById.set(cid, parseJSONObject(kv.value));
+          }
         }
+      }
+    } else {
+      // Fallback for older Cursor versions without `composerHeaders` table
+      const legacyKVRows = this.sqliteReader.queryOptional(
+        this.stateDatabasePath,
+        "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%' LIMIT 120"
+      );
+      if (!legacyKVRows) {
+        return (now.getTime() - this.lastSuccessfulAtMs <= this.cacheTTLMs) ? this.lastResults : [];
+      }
+      const legacyEntries = [];
+      for (const kv of legacyKVRows) {
+        const k = String(kv.key || '');
+        if (!k.startsWith('composerData:')) continue;
+        const cid = k.slice('composerData:'.length).trim();
+        if (!cid || cid === 'empty-state-draft') continue;
+        const disk = parseJSONObject(kv.value);
+        if (disk.isDraft || disk.isArchived || disk.isSubagent || disk.isBestOfNSubcomposer) continue;
+        const tsList = [disk.lastUpdatedAt, disk.createdAt]
+          .map((v) => Number(v))
+          .filter((n) => Number.isFinite(n) && n > 0)
+          .map((n) => (n > 1e12 ? n / 1000 : n));
+        if (tsList.length === 0) continue;
+        const baseTs = Math.max(...tsList);
+        if (baseTs < cutoffSec) continue;
+        legacyEntries.push({ id: cid, baseTs, disk });
+      }
+      legacyEntries.sort((a, b) => b.baseTs - a.baseTs);
+      for (const entry of legacyEntries.slice(0, 35)) {
+        candidates.push({ id: entry.id, baseTs: entry.baseTs, header: {} });
+        diskById.set(entry.id, entry.disk);
       }
     }
 

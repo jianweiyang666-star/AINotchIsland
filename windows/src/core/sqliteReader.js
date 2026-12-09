@@ -49,10 +49,12 @@ class SQLiteReader {
     const dbStat = statSignature(databasePath);
     if (!dbStat.exists) return null;
     const walStat = statSignature(`${databasePath}-wal`);
+    const shmStat = statSignature(`${databasePath}-shm`);
     return {
       dbSize: dbStat.size,
       walSize: walStat.size,
       hasNonEmptyWal: walStat.exists && walStat.size > 0,
+      hasActiveWalSidecar: (walStat.exists && walStat.size > 0) || shmStat.exists,
       signature: `${dbStat.sig}|${walStat.sig}`,
     };
   }
@@ -80,9 +82,9 @@ class SQLiteReader {
     }
 
     const cacheKey = `${databasePath}\0${sql}`;
-    // Only serve signature cache when there is no active non-empty WAL file:
-    // on Windows NTFS, an active SQLite writer holding an open WAL handle may not flush directory mtime immediately.
-    if (this.enableCache && !stamp.hasNonEmptyWal) {
+    // Only serve signature cache when there is no active WAL/SHM writer sidecar:
+    // on Windows NTFS, an active SQLite writer holding an open WAL handle may not flush directory mtime/size immediately.
+    if (this.enableCache && !stamp.hasActiveWalSidecar) {
       const cached = this.queryCache.get(cacheKey);
       if (cached && cached.signature === stamp.signature) {
         // Refresh LRU position
@@ -95,7 +97,7 @@ class SQLiteReader {
 
     this.stats.diskReads += 1;
 
-    // 1. Direct read-only open (preserves WAL visibility cleanly without modifying files)
+    // 1. Direct read-only URI open (preserves WAL visibility cleanly without modifying files)
     const directURI = `${pathToFileURL(databasePath).href}?mode=ro`;
     const direct = this._tryQuery(directURI, sql);
     if (direct !== null) {
@@ -103,8 +105,15 @@ class SQLiteReader {
       return direct.slice();
     }
 
-    // 2. Fallback: immutable URI (handles WAL databases whose writer closed & removed -shm)
-    if (!stamp.hasNonEmptyWal) {
+    // 2. Direct plain path open (handles unusual Windows paths / UNC / special chars if URI parsing rejects them)
+    const plainDirect = this._tryQuery(databasePath, sql);
+    if (plainDirect !== null) {
+      this._putCache(cacheKey, stamp.signature, plainDirect);
+      return plainDirect.slice();
+    }
+
+    // 3. Fallback: immutable URI (handles WAL databases whose writer closed & removed -shm)
+    if (!stamp.hasActiveWalSidecar) {
       const immutableURI = `${pathToFileURL(databasePath).href}?immutable=1`;
       const imm = this._tryQuery(immutableURI, sql);
       if (imm !== null) {

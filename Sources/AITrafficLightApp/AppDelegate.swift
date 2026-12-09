@@ -57,13 +57,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncPerimeterOverlay(display: true)
         refreshPointerHitTest()
 
-        // Background pre-warm of all 5 theme avatar sprites so the very first hover expand has 0ms disk I/O hitch
+        // Background pre-warm of all 6 theme avatar sprites so the very first hover expand has 0ms disk I/O hitch
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
             CompanionSpriteStore.prewarmAvatars()
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        collapseShrinkWorkItem?.cancel()
+        collapseShrinkWorkItem = nil
         coordinator.stop()
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
@@ -241,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 5-skin theme submenu
+        // 6-skin theme submenu
         let themeMenuItem = NSMenuItem(title: "切换皮肤：\(coordinator.theme.menuTitle)", action: nil, keyEquivalent: "")
         let themeSubmenu = NSMenu()
         for item in IslandTheme.allCases {

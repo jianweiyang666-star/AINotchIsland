@@ -43,7 +43,11 @@ class PreferencesStore {
       if (fs.existsSync(this.filePath)) {
         const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
         if (parsed && typeof parsed === 'object') {
-          return { ...DEFAULT_PREFS, ...parsed };
+          const merged = { ...DEFAULT_PREFS, ...parsed };
+          if (merged.theme === 'lxjFarmer') {
+            merged.theme = 'silverCoffee';
+          }
+          return merged;
         }
       }
     } catch {}

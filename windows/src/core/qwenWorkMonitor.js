@@ -16,6 +16,26 @@ function defaultQwenWorkDbPath() {
   return path.join(os.homedir(), 'Library', 'Application Support', 'QwenWorkCN', 'data', 'agents.db');
 }
 
+function defaultQwenWorkDbPaths({ env = process.env, homedir = os.homedir(), platform = process.platform } = {}) {
+  const names = ['QwenWorkCN', 'QwenWork'];
+  const list = [];
+  if (platform === 'win32') {
+    const appData = env.APPDATA || path.join(homedir, 'AppData', 'Roaming');
+    const localAppData = env.LOCALAPPDATA || path.join(homedir, 'AppData', 'Local');
+    for (const root of [appData, localAppData]) {
+      for (const name of names) {
+        list.push(path.join(root, name, 'data', 'agents.db'));
+      }
+    }
+  } else {
+    const appSupport = path.join(homedir, 'Library', 'Application Support');
+    for (const name of names) {
+      list.push(path.join(appSupport, name, 'data', 'agents.db'));
+    }
+  }
+  return Array.from(new Set(list));
+}
+
 function normalizeTs(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -49,16 +69,37 @@ function nonEmpty(v) {
 }
 
 class QwenWorkMonitor {
-  constructor({ databasePath = defaultQwenWorkDbPath(), sqliteReader = new SQLiteReader() } = {}) {
-    this.databasePath = databasePath;
+  constructor({ databasePath = null, databasePaths = null, sqliteReader = new SQLiteReader() } = {}) {
+    this.databasePaths = Array.isArray(databasePaths)
+      ? databasePaths
+      : (databasePath ? [databasePath] : defaultQwenWorkDbPaths());
+    this.databasePath = this.databasePaths[0] || defaultQwenWorkDbPath();
     this.sqliteReader = sqliteReader;
     this.lastResults = [];
     this.lastSuccessfulAtMs = 0;
     this.cacheTTLMs = 30_000;
   }
 
+  _resolveActiveDbPath() {
+    const existing = this.databasePaths.filter((p) => p && fs.existsSync(p));
+    if (existing.length <= 1) return existing[0] || null;
+    let best = existing[0];
+    let bestMtime = 0;
+    for (const p of existing) {
+      try {
+        const st = fs.statSync(p);
+        if (st.mtimeMs > bestMtime) {
+          bestMtime = st.mtimeMs;
+          best = p;
+        }
+      } catch {}
+    }
+    return best;
+  }
+
   poll(now = new Date()) {
-    if (!fs.existsSync(this.databasePath)) return [];
+    const activeDbPath = this._resolveActiveDbPath();
+    if (!activeDbPath) return [];
 
     const sql = `
       SELECT
@@ -77,14 +118,28 @@ class QwenWorkMonitor {
       ORDER BY updated_at DESC
       LIMIT 35
     `;
-    const rows = this.sqliteReader.queryOptional(this.databasePath, sql);
+    const fallbackSQL = `
+      SELECT
+        sc.id AS sub_chat_id,
+        sc.chat_id AS chat_id,
+        sc.name AS sub_name,
+        c.name AS chat_name,
+        COALESCE(sc.updated_at, c.updated_at, sc.created_at, c.created_at) AS updated_at
+      FROM sub_chats sc
+      LEFT JOIN chats c ON sc.chat_id = c.id
+      WHERE c.deleted_at IS NULL
+      ORDER BY updated_at DESC
+      LIMIT 35
+    `;
+    const rows = this.sqliteReader.queryOptional(activeDbPath, sql)
+      ?? this.sqliteReader.queryOptional(activeDbPath, fallbackSQL);
     if (!rows) {
       return (now.getTime() - this.lastSuccessfulAtMs <= this.cacheTTLMs) ? this.lastResults : [];
     }
 
     const latestMsgBySub = new Map();
     const msgRows = this.sqliteReader.queryOptional(
-      this.databasePath,
+      activeDbPath,
       `SELECT m.sub_chat_id, m.role, m.parts, m.metadata, m.updated_at
        FROM messages m
        INNER JOIN (SELECT sub_chat_id, MAX(sequence) AS max_seq FROM messages GROUP BY sub_chat_id) l
@@ -108,7 +163,7 @@ class QwenWorkMonitor {
     const runningSubIds = new Set();
     const runningChatIds = new Set();
     const runRows = this.sqliteReader.queryOptional(
-      this.databasePath,
+      activeDbPath,
       `SELECT chat_id, sub_chat_id, run_at
        FROM task_run_logs
        WHERE lower(COALESCE(status, '')) IN ('running', 'in_progress', 'pending')
@@ -254,4 +309,4 @@ class QwenWorkMonitor {
   }
 }
 
-module.exports = { QwenWorkMonitor, defaultQwenWorkDbPath };
+module.exports = { QwenWorkMonitor, defaultQwenWorkDbPath, defaultQwenWorkDbPaths };

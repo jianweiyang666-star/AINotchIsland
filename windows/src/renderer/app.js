@@ -1594,6 +1594,7 @@
     dockBtn.classList.toggle('active', isDockPickerOpen || dockMode !== 'topEdge');
     hoverBtn.classList.toggle('active', state.hoverToExpand);
 
+    invalidateShellRect();
     ensureAnimationLoop();
   }
 
@@ -1659,7 +1660,11 @@
     isPlatformPickerOpen = false;
     isDockPickerOpen = false;
     isPushSettingsOpen = false;
-    isUsagePopoverOpen = !isUsagePopoverOpen;
+    const willOpen = !isUsagePopoverOpen;
+    isUsagePopoverOpen = willOpen;
+    if (willOpen && api && typeof api.refreshNow === 'function') {
+      api.refreshNow();
+    }
     renderUI();
   });
 
@@ -1713,7 +1718,10 @@
     lastPokeTime = performance.now() / 1000;
     const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
     const nextCount = (state.pokeNonce || 0) + 1;
-    showToast(theme.pokes[nextCount % theme.pokes.length]);
+    const pokeIdx = state.theme === 'silverCoffee'
+      ? Math.max(0, nextCount - 1) % theme.pokes.length
+      : nextCount % theme.pokes.length;
+    showToast(theme.pokes[pokeIdx], state.theme === 'silverCoffee' ? 3600 : 2200);
     api.pokeCompanion();
   });
 
@@ -1757,6 +1765,28 @@
 
   // Animation loop — pauses automatically when island is hidden / locked / fullscreen-hidden (0% CPU/GPU)
   let rafTickCount = 0;
+  let cachedShellRect = null;
+  let shellRectDirty = true;
+  let wasExcursionDrawn = false;
+
+  function invalidateShellRect() {
+    shellRectDirty = true;
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    const shellRO = new ResizeObserver(invalidateShellRect);
+    shellRO.observe(shellEl);
+  }
+  window.addEventListener('resize', invalidateShellRect);
+  shellEl.addEventListener('transitionend', invalidateShellRect);
+
+  function getShellRectForExcursion() {
+    if (shellRectDirty || !cachedShellRect || cachedShellRect.width < 40) {
+      cachedShellRect = shellEl.getBoundingClientRect();
+      shellRectDirty = false;
+    }
+    return cachedShellRect;
+  }
 
   function tick(nowMs) {
     if (!state.isIslandVisible || state.isAnimationPaused) {
@@ -1769,13 +1799,16 @@
     const pokeAge = t - lastPokeTime;
     const arrivalAge = t - lastArrivalTime;
     // Exact integer-divisor VSync lock:
-    // - AC active: 1:1 VSync up to 165Hz, capped smoothly at 120 FPS on 240Hz/360Hz gaming monitors
-    // - Battery or calm idle: steady ~60 FPS integer divisor (zero 3:2 pulldown judder!)
+    // - Calm idle (compact, no active poke): ~28–30 FPS to halve idle CPU & GPU draw
+    // - Battery: steady ~60 FPS integer divisor (zero 3:2 pulldown judder)
+    // - AC active: 1:1 VSync up to 165Hz, smoothly capped at 120 FPS on 240Hz/360Hz monitors
     const displayHz = Math.max(60, Math.round(Number(state.displayRefreshHz) || 60));
-    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3 && arrivalAge > 3;
-    const stride = (state.isOnBattery || isCalmIdle)
-      ? Math.max(1, Math.floor(displayHz / 58))
-      : Math.max(1, Math.round(displayHz / 120));
+    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3.8 && arrivalAge > 3;
+    const stride = isCalmIdle
+      ? Math.max(1, Math.floor(displayHz / 28))
+      : (state.isOnBattery
+        ? Math.max(1, Math.floor(displayHz / 58))
+        : Math.max(1, Math.round(displayHz / 120)));
     const shouldDraw = (rafTickCount % stride) === 0;
     rafTickCount = (rafTickCount + 1) % 3600;
     if (shouldDraw) {
@@ -1810,15 +1843,22 @@
         });
       }
 
-      const islandRect = shellEl.getBoundingClientRect();
-      window.CompanionCanvas.renderExcursionCanvas(excursionCanvas, islandRect, {
-        themeId: state.theme,
-        mood,
-        t,
-        pokeAge,
-        isExpanded: state.isDrawerOpen,
-        dockMode,
-      });
+      const excursionActive = !isCompactSide && window.CompanionCanvas.ExcursionClock.phase(t, mood).isOutside;
+      if (excursionActive) {
+        const islandRect = getShellRectForExcursion();
+        window.CompanionCanvas.renderExcursionCanvas(excursionCanvas, islandRect, {
+          themeId: state.theme,
+          mood,
+          t,
+          pokeAge,
+          isExpanded: state.isDrawerOpen,
+          dockMode,
+        });
+        wasExcursionDrawn = true;
+      } else if (wasExcursionDrawn) {
+        window.CompanionCanvas.clearExcursionCanvas(excursionCanvas);
+        wasExcursionDrawn = false;
+      }
     }
 
     rafId = requestAnimationFrame(tick);

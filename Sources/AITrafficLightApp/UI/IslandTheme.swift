@@ -48,7 +48,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case mochiGhost
     case appleAura
     case deepseekWhale
-    case lxjFarmer
+    case silverCoffee
 
     public var id: String { rawValue }
 
@@ -59,7 +59,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "星狐娘"
         case .appleAura: return "焦糖妹"
         case .deepseekWhale: return "鲸鱼娘"
-        case .lxjFarmer: return "场长"
+        case .silverCoffee: return "银咖君"
         }
     }
 
@@ -70,7 +70,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "星狐娘（Gemini 灵感皮肤）"
         case .appleAura: return "焦糖妹（Claude 灵感皮肤）"
         case .deepseekWhale: return "鲸鱼娘（DeepSeek 灵感皮肤）"
-        case .lxjFarmer: return "抱鸡场长（老乡鸡品牌皮肤）"
+        case .silverCoffee: return "银咖君（专属手绘皮肤）"
         }
     }
 
@@ -85,7 +85,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "sparkles"
         case .appleAura: return "sun.max.fill"
         case .deepseekWhale: return "water.waves"
-        case .lxjFarmer: return "leaf.fill"
+        case .silverCoffee: return "cup.and.saucer.fill"
         }
     }
 
@@ -96,7 +96,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return Color(red: 0.56, green: 0.48, blue: 1.0)
         case .appleAura: return Color(red: 0.91, green: 0.50, blue: 0.28)
         case .deepseekWhale: return Color(red: 0.30, green: 0.44, blue: 1.0)
-        case .lxjFarmer: return Color(red: 0.05, green: 0.72, blue: 0.38)
+        case .silverCoffee: return Color(red: 0.84, green: 0.61, blue: 0.42)
         }
     }
 
@@ -147,14 +147,14 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case (.deepseekWhale, .idle):
             return "鲸鱼娘盖鲸鱼被呼呼大睡 zZz"
 
-        case (.lxjFarmer, .attention):
-            return red > 0 ? "场长发消息催单：\(red) 条等你拍板 🐔" : "场长举着气泡等你确认啦 🐔"
-        case (.lxjFarmer, .working):
-            return yellow > 0 ? "场长拿放大镜盯着 \(yellow) 个任务 🔍" : "场长戴斗笠巡店盯进度中 🔍"
-        case (.lxjFarmer, .done):
-            return green > 0 ? "鸡汤炖好啦！\(green) 个任务快验收 🍲" : "任务搞定，场长请你喝热鸡汤 🍲"
-        case (.lxjFarmer, .idle):
-            return "场长捧着热鸡汤悠闲小憩中 🍲"
+        case (.silverCoffee, .attention):
+            return red > 0 ? "银咖君推眼镜思考：\(red) 条等你拍板 💡" : "银咖君托腮亮灯泡等你确认啦 💡"
+        case (.silverCoffee, .working):
+            return yellow > 0 ? "银咖君端电脑盯着 \(yellow) 个任务 💻" : "银咖君边喝手冲边认真写代码 💻"
+        case (.silverCoffee, .done):
+            return green > 0 ? "银咖君举咖啡比耶！\(green) 个快验收 ☕" : "任务搞定，银咖君干杯庆祝一下 ☕"
+        case (.silverCoffee, .idle):
+            return "银咖君摘掉眼镜盖被补觉中 zZz"
         }
     }
 
@@ -172,7 +172,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "点我亮星芒 · 支持 8 大 AI Agent 平台监控"
         case .appleAura: return "点我干杯互动 · 支持 8 大 AI Agent 平台监控"
         case .deepseekWhale: return "点我投喂互动 · 支持 8 大 AI Agent 平台监控"
-        case .lxjFarmer: return "点我喝口热鸡汤 · 老乡鸡抱鸡场长限定皮肤"
+        case .silverCoffee: return "点我互动解锁 7 套手绘动作 · 银发手绘专属桌宠皮肤"
         }
     }
 
@@ -189,8 +189,17 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             pool = ["焦糖红茶配星芒，思路瞬间清晰 ☕", "黑丝带星芒发卡闪一闪，帮你盯进度 ✨", "焦糖妹随时陪你优雅写代码 🧡"]
         case .deepseekWhale:
             pool = ["像素少了，饭量可不会少！🍚", "来杯鲸鱼热咖啡，元气满格 ☕", "鲸鱼娘随时待命陪你写代码！✨"]
-        case .lxjFarmer:
-            pool = ["来碗肥西老母鸡汤，干活更有劲！🍲", "场长拿放大镜帮你把关每一个细节 🔍", "小鸡出巡啦，门店和代码都要稳稳的 🐔"]
+        case .silverCoffee:
+            pool = [
+                "来口深烘美式，代码思路瞬间在线 ☕",
+                "推一下眼镜，灵感灯泡叮一下就亮 💡",
+                "银咖君现磨手冲中，香味飘出来啦 🫖",
+                "指尖起飞，全力敲代码中 💻",
+                "戴上耳机，听首歌松口气 🎧",
+                "伸个大懒腰，满血复活啦 ✨",
+                "差点打盹，扶眼镜继续帮你盯 👀"
+            ]
+            return pool[max(0, count - 1) % pool.count]
         }
         return pool[abs(count) % pool.count]
     }

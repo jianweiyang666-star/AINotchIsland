@@ -54,7 +54,7 @@ const THEMES = [
   { id: 'mochiGhost', menuTitle: '星狐娘（Gemini 灵感皮肤）' },
   { id: 'appleAura', menuTitle: '焦糖妹（Claude 灵感皮肤）' },
   { id: 'deepseekWhale', menuTitle: '鲸鱼娘（DeepSeek 灵感皮肤）' },
-  { id: 'lxjFarmer', menuTitle: '抱鸡场长（老乡鸡品牌皮肤）' },
+  { id: 'silverCoffee', menuTitle: '银咖君（专属手绘皮肤）' },
 ];
 
 const SUPPORTED_APPS = [

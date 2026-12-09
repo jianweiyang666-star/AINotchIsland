@@ -13,7 +13,7 @@ const { StateStore } = require('../src/core/stateStore');
 const { AntigravityMonitor } = require('../src/core/antigravityMonitor');
 const { CodexMonitor } = require('../src/core/codexMonitor');
 const { ClaudeMonitor } = require('../src/core/claudeMonitor');
-const { WorkBuddyMonitor } = require('../src/core/workBuddyMonitor');
+const { WorkBuddyMonitor, discoverWorkBuddyDbPaths, computeWorkBuddyLauncherHash } = require('../src/core/workBuddyMonitor');
 const { CursorMonitor } = require('../src/core/cursorMonitor');
 const { QwenWorkMonitor } = require('../src/core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../src/core/openCodeMonitor');
@@ -518,6 +518,107 @@ test('WorkBuddyMonitor reads sessions, skips untouched pending, and reconciles r
     assert.equal(tasks.find((t) => t.conversationId === 'wb-red').state, 'red');
     assert.equal(tasks.find((t) => t.conversationId === 'wb-run').state, 'yellow');
     assert.equal(tasks.find((t) => t.conversationId === 'wb-done').state, 'green');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WorkBuddyMonitor handles cloud deleted_at=-1, streaming/waiting_permission, legacy schema, and Windows fallback dirs', () => {
+  const dir = makeTempDir();
+  try {
+    const nowMs = Date.UTC(2026, 11, 9, 10, 0, 0);
+
+    // 1. Modern DB with cloud sessions (deleted_at = -1), streaming, waiting_permission, and prewarm filter
+    const modernDb = path.join(dir, 'modern-workbuddy.db');
+    const db1 = new DatabaseSync(modernDb);
+    db1.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, cwd TEXT, title TEXT, custom_title TEXT, status TEXT,
+        created_at INTEGER, updated_at INTEGER, last_activity_at INTEGER, deleted_at INTEGER,
+        is_background_automation INTEGER, transport TEXT, session_settings TEXT
+      );
+    `);
+    const ins1 = db1.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    ins1.run('wb-stream', '/tmp/p', '流式输出中', '', 'streaming', nowMs - 60000, nowMs - 4000, nowMs - 4000, null, 0, 'local', null);
+    ins1.run('wb-perm', '/tmp/p', '审批中', '', 'waiting_permission', nowMs - 1000, nowMs - 1000, null, null, 0, 'local', null);
+    ins1.run('wb-cloud-run', '', '云端任务', '', 'working', nowMs - 120000, nowMs - 5000, nowMs - 5000, -1, null, 'cloud', null);
+    ins1.run('wb-cloud-pend', '', '云端待确认', '', 'pending', nowMs - 120000, nowMs - 120000, null, -1, null, 'cloud', null);
+    ins1.run('wb-prewarm', '/tmp/p', '', '', 'working', nowMs - 2000, nowMs - 1000, nowMs - 1000, null, 0, 'local', '{"conversationTags":{"wbHomeTaskPrewarm":"1"}}');
+    db1.close();
+
+    const modernMonitor = new WorkBuddyMonitor({ databasePath: modernDb });
+    const modernObs = modernMonitor.poll(new Date(nowMs));
+    const modernIds = new Set(modernObs.map((o) => o.conversationId));
+    assert.deepEqual(modernIds, new Set(['wb-stream', 'wb-perm', 'wb-cloud-run', 'wb-cloud-pend']));
+    assert.equal(modernObs.find((o) => o.conversationId === 'wb-stream').rawStatus.kind, 'running');
+    assert.equal(modernObs.find((o) => o.conversationId === 'wb-perm').rawStatus.kind, 'needsInput');
+    assert.equal(modernObs.find((o) => o.conversationId === 'wb-cloud-run').rawStatus.kind, 'running');
+    assert.equal(modernObs.find((o) => o.conversationId === 'wb-cloud-pend').rawStatus.kind, 'needsInput');
+
+    // 2. Legacy pre-0012 DB without transport / is_background_automation / custom_title columns
+    const legacyDb = path.join(dir, 'legacy-workbuddy.db');
+    const db2 = new DatabaseSync(legacyDb);
+    db2.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, cwd TEXT, title TEXT, status TEXT,
+        created_at INTEGER, updated_at INTEGER, deleted_at INTEGER
+      );
+      INSERT INTO sessions VALUES ('old-run', '/tmp/a', '老版本任务', 'working', ${nowMs - 50000}, ${nowMs - 3000}, NULL);
+      INSERT INTO sessions VALUES ('old-blank', '/tmp/a', NULL, 'pending', ${nowMs - 1000}, ${nowMs - 1000}, NULL);
+    `);
+    db2.close();
+
+    const legacyObs = new WorkBuddyMonitor({ databasePath: legacyDb }).poll(new Date(nowMs));
+    assert.equal(legacyObs.length, 1);
+    assert.equal(legacyObs[0].conversationId, 'old-run');
+    assert.equal(legacyObs[0].rawStatus.kind, 'running');
+
+    // 3. Windows ProgramData fallback path discovery for non-ASCII username
+    const fakeProgramData = path.join(dir, 'ProgramData');
+    const fakeProfile = 'C:\\Users\\张三';
+    const expectedHash = computeWorkBuddyLauncherHash(fakeProfile);
+    const redirectedDb = path.join(fakeProgramData, 'WorkBuddy', 'users', expectedHash, '.workbuddy', 'workbuddy.db');
+    fs.mkdirSync(path.dirname(redirectedDb), { recursive: true });
+    fs.copyFileSync(modernDb, redirectedDb);
+
+    const discovered = discoverWorkBuddyDbPaths({
+      env: { PROGRAMDATA: fakeProgramData, USERPROFILE: fakeProfile },
+      homedir: path.join(dir, 'empty-home'),
+      platform: 'win32',
+    });
+    assert.ok(discovered.some((p) => path.resolve(p) === path.resolve(redirectedDb)));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CursorMonitor falls back to cursorDiskKV when composerHeaders table is absent', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'state.vscdb');
+    const db = new DatabaseSync(dbPath);
+    const nowMs = Date.UTC(2026, 11, 9, 10, 0, 0);
+    db.exec(`CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);`);
+    const ins = db.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)');
+    ins.run('composerData:legacy-1', JSON.stringify({
+      composerId: 'legacy-1',
+      name: '旧版 Cursor Agent',
+      status: 'running',
+      generatingBubbleIds: ['b1'],
+      lastUpdatedAt: nowMs - 5000,
+    }));
+    ins.run('composerData:legacy-2', JSON.stringify({
+      composerId: 'legacy-2',
+      name: '旧版待审批',
+      hasBlockingPendingActions: true,
+      lastUpdatedAt: nowMs - 2000,
+    }));
+    db.close();
+
+    const obs = new CursorMonitor({ stateDatabasePath: dbPath }).poll(new Date(nowMs));
+    assert.equal(obs.length, 2);
+    assert.equal(obs.find((o) => o.conversationId === 'legacy-1').rawStatus.kind, 'running');
+    assert.equal(obs.find((o) => o.conversationId === 'legacy-2').rawStatus.kind, 'needsInput');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
