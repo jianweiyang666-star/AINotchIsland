@@ -59,7 +59,11 @@ static void updateMoodRgbLed(const IslandState& st, uint32_t nowMs) {
       }
     }
   }
-  neopixelWrite(PIN_RGB_LED, r, g, b);
+  static uint8_t lastR = 255, lastG = 255, lastB = 255;
+  if (r != lastR || g != lastG || b != lastB) {
+    lastR = r; lastG = g; lastB = b;
+    neopixelWrite(PIN_RGB_LED, r, g, b);
+  }
 }
 
 // BOOT button (GPIO 0) 3-gesture controller:

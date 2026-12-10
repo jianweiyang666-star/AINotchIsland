@@ -149,6 +149,11 @@ def main():
         "mood_done": ("任务完成", 14, True),
         "mood_attention": ("等你拍板", 14, True),
         "mood_offline": ("桌面待机", 14, True),
+        # ZhiIsle-style coffee status badges for SilverCoffee skin
+        "sc_mood_idle": ("静置", 14, True),
+        "sc_mood_working": ("冲泡", 14, True),
+        "sc_mood_done": ("满杯", 14, True),
+        "sc_mood_attention": ("停冲", 14, True),
         # Portal & status labels
         "portal_title": ("WiFi 配网模式", 18, True),
         "portal_hint": ("系统相机扫码 或 直连热点", 13, False),

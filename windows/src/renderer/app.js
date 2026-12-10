@@ -129,6 +129,8 @@
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
   let lastPokeTime = -100;
+  let lastMoodCameoTime = -100;
+  let lastDoneEnteredTime = -100;
   let lastArrivalTime = -100;
   let wasUrgentRecall = false;
   let prevMood = 'idle';
@@ -1718,7 +1720,10 @@
     lastPokeTime = performance.now() / 1000;
     const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
     const nextCount = (state.pokeNonce || 0) + 1;
-    showToast(theme.pokes[nextCount % theme.pokes.length]);
+    const pokeIdx = state.theme === 'silverCoffee'
+      ? Math.max(0, nextCount - 1) % theme.pokes.length
+      : nextCount % theme.pokes.length;
+    showToast(theme.pokes[pokeIdx], state.theme === 'silverCoffee' ? 4200 : 2200);
     api.pokeCompanion();
   });
 
@@ -1794,13 +1799,15 @@
     const mood = getActiveMood();
     const t = nowMs / 1000;
     const pokeAge = t - lastPokeTime;
+    const moodCameoAge = t - lastMoodCameoTime;
+    const doneAge = t - lastDoneEnteredTime;
     const arrivalAge = t - lastArrivalTime;
     // Exact integer-divisor VSync lock:
     // - Calm idle (compact, no active poke): ~28–30 FPS to halve idle CPU & GPU draw
     // - Battery: steady ~60 FPS integer divisor (zero 3:2 pulldown judder)
     // - AC active: 1:1 VSync up to 165Hz, smoothly capped at 120 FPS on 240Hz/360Hz monitors
     const displayHz = Math.max(60, Math.round(Number(state.displayRefreshHz) || 60));
-    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3 && arrivalAge > 3;
+    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 4.4 && arrivalAge > 3;
     const stride = isCalmIdle
       ? Math.max(1, Math.floor(displayHz / 28))
       : (state.isOnBattery
@@ -1820,9 +1827,12 @@
           mood,
           t,
           pokeAge,
+          moodCameoAge,
+          doneAge,
           arrivalAge,
           wasUrgentRecall,
-          allowExcursionHandoff: !isCompactSide,
+          allowExcursionHandoff: !isCompactSide && state.theme !== 'silverCoffee',
+          isCompactStage: true,
           isVerticalSide: isCompactSide,
           dockMode,
           pokeNonce: state.pokeNonce,
@@ -1833,14 +1843,19 @@
           mood,
           t,
           pokeAge,
+          moodCameoAge,
+          doneAge,
           arrivalAge,
           wasUrgentRecall,
           allowExcursionHandoff: false,
+          isCompactStage: false,
           pokeNonce: state.pokeNonce,
         });
       }
 
-      const excursionActive = !isCompactSide && window.CompanionCanvas.ExcursionClock.phase(t, mood).isOutside;
+      const excursionActive = state.theme !== 'silverCoffee'
+        && !isCompactSide
+        && window.CompanionCanvas.ExcursionClock.phase(t, mood).isOutside;
       if (excursionActive) {
         const islandRect = getShellRectForExcursion();
         window.CompanionCanvas.renderExcursionCanvas(excursionCanvas, islandRect, {
@@ -1911,9 +1926,16 @@
     const newMood = getActiveMood();
 
     if (newMood !== oldMood) {
+      const nowSec = performance.now() / 1000;
+      if (newMood === 'attention' || newMood === 'done') {
+        lastMoodCameoTime = nowSec;
+      }
+      if (newMood === 'done') {
+        lastDoneEnteredTime = nowSec;
+      }
       if (newMood === 'attention' || (oldMood === 'working' && newMood !== 'working')) {
         wasUrgentRecall = newMood === 'attention';
-        lastArrivalTime = performance.now() / 1000;
+        lastArrivalTime = nowSec;
       }
       prevMood = newMood;
     }

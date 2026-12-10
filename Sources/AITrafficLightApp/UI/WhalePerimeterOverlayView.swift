@@ -100,7 +100,7 @@ enum IslandExcursionClock {
     /// Whether the left-wing compact box should hide the main character sprite and show the cozy "away" marker
     /// instead (so there is NEVER a duplicate character while out running/dancing laps across all 5 skins!).
     static func hidesLeftWingPet(at t: Double, mood: IslandMood, theme: IslandTheme) -> Bool {
-        _ = theme
+        if theme == .silverCoffee { return false }
         return phase(at: t, mood: mood).isOutside
     }
 }
@@ -168,7 +168,7 @@ struct WhalePerimeterOverlayView: View {
         let expanded = coordinator.isDrawerOpen
 
         Group {
-            if mood == .working && coordinator.isIslandVisible {
+            if mood == .working && coordinator.theme != .silverCoffee && coordinator.isIslandVisible {
                 AnimatableIslandExcursionCanvas(
                     islandWidth: size.width,
                     islandHeight: size.height,

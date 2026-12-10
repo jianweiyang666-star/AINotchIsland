@@ -67,6 +67,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public private(set) var disabledApps: Set<AIApp> = []
     @Published public var previewMoodOverride: IslandMood? = nil {
         didSet {
+            recordMoodTransitionIfNeeded()
             syncHardwareBridge(force: true)
         }
     }
@@ -74,6 +75,9 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public private(set) var pokeNonce: Int = 0
     @Published public private(set) var pokeToastText: String? = nil
     @Published public private(set) var isPokeActive: Bool = false
+    @Published public private(set) var lastPokeTimestamp: TimeInterval = -100
+    @Published public private(set) var lastMoodCameoTimestamp: TimeInterval = -100
+    @Published public private(set) var lastDoneEnteredTimestamp: TimeInterval = -100
     @Published public private(set) var lastUpdated: Date?
     @Published public private(set) var jumpedTaskKey: String?
     @Published public private(set) var claudeHookErrorMessage: String?
@@ -124,6 +128,7 @@ public final class MonitorCoordinator: ObservableObject {
     private var stateEpoch: UInt64 = 0
     private var pokeClearTask: DispatchWorkItem?
     private var pokeActiveEndTask: DispatchWorkItem?
+    private var lastObservedMood: IslandMood = .idle
     private var greenFirstSeenAt: [String: Date] = [:]
     private var frontmostTarget: FrontmostTarget? = nil
     private var activeViewingStartedAt: Date? = nil
@@ -455,8 +460,10 @@ public final class MonitorCoordinator: ObservableObject {
     public func pokeCompanion() {
         pokeNonce += 1
         isPokeActive = true
+        lastPokeTimestamp = Date().timeIntervalSinceReferenceDate
         pokeToastText = theme.pokeMessage(count: pokeNonce)
         syncHardwareBridge(force: true)
+        let duration: TimeInterval = (theme == .silverCoffee) ? 4.2 : 2.2
         pokeClearTask?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
@@ -464,7 +471,7 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         pokeClearTask = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
 
         pokeActiveEndTask?.cancel()
         let activeWork = DispatchWorkItem { [weak self] in
@@ -473,7 +480,20 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         pokeActiveEndTask = activeWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.45, execute: activeWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.35, execute: activeWork)
+    }
+
+    private func recordMoodTransitionIfNeeded() {
+        let nextMood = activeMood
+        guard nextMood != lastObservedMood else { return }
+        lastObservedMood = nextMood
+        let now = Date().timeIntervalSinceReferenceDate
+        if nextMood == .attention || nextMood == .done {
+            lastMoodCameoTimestamp = now
+        }
+        if nextMood == .done {
+            lastDoneEnteredTimestamp = now
+        }
     }
 
     public func syncHardwareBridge(force: Bool = false) {
@@ -707,6 +727,7 @@ public final class MonitorCoordinator: ObservableObject {
                 }
                 self.lastUpdated = now
                 self.evaluateAutoRead(now: now)
+                self.recordMoodTransitionIfNeeded()
                 self.syncHardwareBridge()
                 if self.pendingRefresh {
                     self.pendingRefresh = false
@@ -770,6 +791,7 @@ public final class MonitorCoordinator: ObservableObject {
             store.markRead(task: task, now: now)
         }
         refreshNow()
+        recordMoodTransitionIfNeeded()
         syncHardwareBridge(force: true)
     }
 
@@ -788,6 +810,7 @@ public final class MonitorCoordinator: ObservableObject {
             store.markAllGreenRead(currentTasks: snapshot, now: now)
         }
         refreshNow()
+        recordMoodTransitionIfNeeded()
         syncHardwareBridge(force: true)
     }
 

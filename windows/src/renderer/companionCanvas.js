@@ -12,7 +12,23 @@
     return img;
   }
 
-  function loadActionPack(prefix) {
+  function loadActionPack(prefix, isZhiIsle = false) {
+    if (isZhiIsle) {
+      return {
+        idle: loadSprite(`${prefix}_idle`),
+        working: loadSprite(`${prefix}_working`),
+        attention: loadSprite(`${prefix}_attention`),
+        done: loadSprite(`${prefix}_done`),
+        run: [],
+        dance: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_dance_${i}`)),
+        think: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_think_${i}`)),
+        pour: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_pour_${i}`)),
+        code: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_code_${i}`)),
+        nap: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_nap_${i}`)),
+        music: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_music_${i}`)),
+        stretch: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_stretch_${i}`)),
+      };
+    }
     return {
       idle: loadSprite(`${prefix}_idle`),
       working: loadSprite(`${prefix}_working`),
@@ -23,7 +39,7 @@
     };
   }
 
-  // Preload all sprites (Duoduo x8 + 5 AI/custom skins x12 each = 68)
+  // Preload all sprites (Duoduo x8 + 4 AI model skins x12 + ZhiIsle SilverCoffee x32 = 88)
   const SPRITES = {
     minimalCat: {
       idle: loadSprite('duoduo_idle'),
@@ -39,7 +55,7 @@
     mochiGhost: loadActionPack('gemini'),
     appleAura: loadActionPack('claude'),
     deepseekWhale: loadActionPack('whale'),
-    silverCoffee: loadActionPack('sc'),
+    silverCoffee: loadActionPack('sc', true),
   };
 
   // Cached canvas layout sizes via ResizeObserver to eliminate per-frame getBoundingClientRect() reflows
@@ -593,6 +609,469 @@
     return { img: base, nextImg: null, blend: 0, lift: 0, pop: 0 };
   }
 
+  // ============================================================================
+  // ZhiIsle (智屿) Minimalist 4-State White Coffee Cup + 7-Action In-Box Cameo
+  // ============================================================================
+  function zhiSpringEntryScale(progress) {
+    const p = Math.min(1, Math.max(0, progress));
+    if (p >= 1) return 1.0;
+    const damped = 1.0 - Math.exp(-6.8 * p) * Math.cos(p * 8.4);
+    return 0.74 + 0.26 * damped;
+  }
+
+  function evaluateZhiCameo(t, mood, pokeAge, moodCameoAge, pokeNonce, isCompactStage) {
+    const build = (age, duration, fadeIn, fadeOut, isClick, action) => {
+      if (!(age >= 0 && age < duration)) return null;
+      const entry = Math.min(1, age / Math.max(0.01, fadeIn));
+      const exit = age > duration - fadeOut
+        ? Math.min(1, Math.max(0, (age - (duration - fadeOut)) / Math.max(0.01, fadeOut)))
+        : 0;
+      const alpha = age < fadeIn ? smoothStep(entry) : (exit > 0 ? 1 - smoothStep(exit) : 1);
+      if (alpha <= 0.008) return null;
+      return {
+        alpha,
+        entryProgress: entry,
+        exitProgress: exit,
+        localProgress: Math.min(1, Math.max(0, age / duration)),
+        isClickSummoned: isClick,
+        action,
+      };
+    };
+
+    const clickSlot = pokeNonce <= 1 ? 1 : (((pokeNonce - 1) % 7) + 1);
+    const clickActions = [null, 'coffeeSip', 'thinking', 'pourOver', 'coding', 'musicVibe', 'stretchRefresh', 'napStartle'];
+    const pokeState = build(pokeAge, 4.2, 0.30, 0.46, true, clickActions[clickSlot] || 'coffeeSip');
+    if (pokeState) return pokeState;
+
+    if (isCompactStage) {
+      const moodMap = { attention: 'thinking', done: 'coffeeSip', working: 'pourOver', idle: 'napStartle' };
+      const moodState = build(moodCameoAge, 3.8, 0.32, 0.48, false, moodMap[mood] || 'coffeeSip');
+      if (moodState) return moodState;
+
+      const cycle = 48.0;
+      const win = 5.5;
+      let c = t % cycle;
+      if (c < 0) c += cycle;
+      const start = cycle - win;
+      if (c >= start) {
+        const age = c - start;
+        const ci = Math.abs(Math.floor(t / cycle));
+        let autoAction = 'moodPose';
+        if (mood === 'attention') autoAction = 'thinking';
+        else if (mood === 'working') autoAction = ['pourOver', 'coding', 'thinking'][ci % 3];
+        else if (mood === 'idle') autoAction = ['napStartle', 'musicVibe', 'stretchRefresh', 'coffeeSip'][ci % 4];
+        else autoAction = ['coffeeSip', 'stretchRefresh', 'musicVibe', 'moodPose'][ci % 4];
+        const autoState = build(age, win, 0.38, 0.48, false, autoAction);
+        if (autoState) return autoState;
+      }
+    }
+
+    return { alpha: 0, entryProgress: 0, exitProgress: 0, localProgress: 0, isClickSummoned: false, action: 'moodPose' };
+  }
+
+  function drawZhiArtisanCoffeeCup(ctx, cx, cy, s, t, mood, doneAge) {
+    const u = s / 36.0;
+    let rattleRad = 0;
+    let rattleX = 0;
+    let bobY = 0;
+    if (mood === 'working') {
+      bobY = Math.sin(t * 2.1) * 0.45 * u;
+    } else if (mood === 'attention') {
+      let pos = t % 2.4;
+      if (pos < 0) pos += 2.4;
+      if (pos < 0.36) {
+        const env = Math.sin((pos / 0.36) * Math.PI);
+        rattleRad = Math.sin(pos * 42.0) * 0.055 * env;
+        rattleX = Math.sin(pos * 42.0) * env * 0.8 * u;
+      }
+    } else if (mood === 'done') {
+      bobY = Math.sin(t * 2.3) * 0.55 * u;
+    }
+
+    const idleBreath = 0.045 + 0.025 * (0.5 + 0.5 * Math.sin(t * 0.78));
+    const glowRgba = mood === 'idle'
+      ? `rgba(255,255,255,${idleBreath.toFixed(3)})`
+      : mood === 'working'
+        ? 'rgba(255,224,168,0.18)'
+        : mood === 'attention'
+          ? 'rgba(255,97,102,0.24)'
+          : 'rgba(76,224,158,0.20)';
+    const glowR = s * 0.45;
+    const g = ctx.createRadialGradient(cx, cy, s * 0.04, cx, cy, glowR);
+    g.addColorStop(0, glowRgba);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, glowR, glowR * 0.86, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const cupX = cx + rattleX;
+    const cupY = cy + 2.5 * u + bobY;
+    const topW = 14.4 * u;
+    const botW = 10.2 * u;
+    const bodyH = 13.8 * u;
+    const rimY = cupY - bodyH * 0.5;
+    const baseY = cupY + bodyH * 0.5;
+    const lidTopY = rimY - 1.1 * u;
+
+    // Ground hairline
+    ctx.strokeStyle = mood === 'idle' ? 'rgba(255,255,255,0.17)' : 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = Math.max(0.8, 1.08 * u);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 7.8 * u, baseY + 1.6 * u);
+    ctx.lineTo(cx + 7.8 * u, baseY + 1.6 * u);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cupX, baseY);
+    ctx.rotate(rattleRad);
+    ctx.translate(-cupX, -baseY);
+
+    // Tapered specialty white paper cup body
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cupX - topW * 0.5, rimY + 2.4 * u);
+    ctx.lineTo(cupX + topW * 0.5, rimY + 2.4 * u);
+    ctx.lineTo(cupX + botW * 0.5, baseY);
+    ctx.lineTo(cupX - botW * 0.5, baseY);
+    ctx.closePath();
+
+    const idleDim = 0.58 + 0.06 * (0.5 + 0.5 * Math.sin(t * 0.78));
+    const bodyGrad = ctx.createLinearGradient(cupX - topW * 0.5, rimY, cupX + topW * 0.5, baseY);
+    if (mood === 'idle') {
+      bodyGrad.addColorStop(0, `rgba(188,188,188,${idleDim.toFixed(3)})`);
+      bodyGrad.addColorStop(1, `rgba(142,142,142,${idleDim.toFixed(3)})`);
+    } else {
+      bodyGrad.addColorStop(0, '#fcfcfa');
+      bodyGrad.addColorStop(1, '#dededc');
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    // Clipped sleeve + specular + badge + done shimmer
+    ctx.clip();
+    ctx.fillStyle = mood === 'idle' ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.38)';
+    ctx.fillRect(cupX - topW * 0.36, rimY + 2.4 * u, 2.1 * u, bodyH);
+
+    const sy0 = rimY + 5.6 * u;
+    const sy1 = baseY - 2.6 * u;
+    const sleeveGrad = ctx.createLinearGradient(cupX - topW * 0.5, sy0, cupX + topW * 0.5, sy1);
+    if (mood === 'idle') {
+      sleeveGrad.addColorStop(0, 'rgba(69,69,69,0.66)');
+      sleeveGrad.addColorStop(1, 'rgba(48,48,48,0.68)');
+    } else if (mood === 'working') {
+      sleeveGrad.addColorStop(0, 'rgba(84,71,61,0.95)');
+      sleeveGrad.addColorStop(1, 'rgba(56,48,41,0.96)');
+    } else if (mood === 'attention') {
+      sleeveGrad.addColorStop(0, 'rgba(94,59,64,0.95)');
+      sleeveGrad.addColorStop(1, 'rgba(64,41,46,0.96)');
+    } else {
+      sleeveGrad.addColorStop(0, 'rgba(92,82,66,0.95)');
+      sleeveGrad.addColorStop(1, 'rgba(61,56,46,0.96)');
+    }
+    ctx.fillStyle = sleeveGrad;
+    ctx.fillRect(cupX - topW * 0.6, sy0, topW * 1.2, sy1 - sy0);
+
+    ctx.strokeStyle = mood === 'idle' ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = Math.max(0.5, 0.65 * u);
+    ctx.beginPath();
+    ctx.moveTo(cupX - topW * 0.55, sy0 + 0.3 * u);
+    ctx.lineTo(cupX + topW * 0.55, sy0 + 0.3 * u);
+    ctx.stroke();
+
+    const badgePulse = (mood === 'working' || mood === 'attention')
+      ? (1 + 0.09 * Math.sin(t * (mood === 'attention' ? 5.0 : 3.0)))
+      : 1;
+    const badgeR = 1.48 * u * badgePulse;
+    const badgeY = (sy0 + sy1) * 0.5;
+    const badgeColor = mood === 'idle'
+      ? 'rgba(255,255,255,0.28)'
+      : mood === 'working'
+        ? 'rgba(250,199,112,0.96)'
+        : mood === 'attention'
+          ? 'rgba(255,107,112,0.98)'
+          : 'rgba(82,235,163,0.96)';
+    if (mood !== 'idle') {
+      ctx.fillStyle = badgeColor.replace(/[\d.]+\)$/, '0.24)');
+      ctx.beginPath();
+      ctx.arc(cupX, badgeY, badgeR * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = badgeColor;
+    ctx.beginPath();
+    ctx.arc(cupX, badgeY, badgeR, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (mood === 'done') {
+      const shimmerCycle = 8.5;
+      const periodicPhase = ((t % shimmerCycle) + shimmerCycle) % shimmerCycle;
+      let sp = null;
+      if (doneAge >= 0 && doneAge < 1.15) sp = doneAge / 1.15;
+      else if (periodicPhase < 1.05) sp = periodicPhase / 1.05;
+      if (sp !== null) {
+        const eased = smoothStep(sp);
+        const bcx = (cupX - topW * 0.95) + eased * (topW * 1.9);
+        const bw = topW * 0.38;
+        const sheenAlpha = 0.38 * Math.sin(sp * Math.PI);
+        const sg = ctx.createLinearGradient(bcx - bw * 0.6, rimY, bcx + bw * 0.6, baseY);
+        sg.addColorStop(0, 'rgba(255,247,219,0)');
+        sg.addColorStop(0.5, `rgba(255,247,219,${sheenAlpha.toFixed(3)})`);
+        sg.addColorStop(1, 'rgba(255,247,219,0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.moveTo(bcx - bw * 0.5 + 3 * u, rimY);
+        ctx.lineTo(bcx + bw * 0.5 + 3 * u, rimY);
+        ctx.lineTo(bcx + bw * 0.5 - 3 * u, baseY);
+        ctx.lineTo(bcx - bw * 0.5 - 3 * u, baseY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 2-tier pure white overhanging sip lid
+    const drawRounded = (x, y, rw, rh, rad) => {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, rw, rh, rad);
+      else ctx.rect(x, y, rw, rh);
+      ctx.fill();
+    };
+    const lbGrad = ctx.createLinearGradient(cupX - topW * 0.5, rimY, cupX + topW * 0.5, rimY + 2.8 * u);
+    if (mood === 'idle') {
+      lbGrad.addColorStop(0, `rgba(204,204,204,${(idleDim + 0.08).toFixed(3)})`);
+      lbGrad.addColorStop(1, `rgba(168,168,168,${(idleDim + 0.04).toFixed(3)})`);
+    } else {
+      lbGrad.addColorStop(0, '#ffffff');
+      lbGrad.addColorStop(1, '#e8e8e8');
+    }
+    ctx.fillStyle = lbGrad;
+    drawRounded(cupX - (topW * 0.5 + 1.2 * u), rimY + 0.7 * u, topW + 2.4 * u, 2.1 * u, 0.9 * u);
+    ctx.fillStyle = mood === 'idle' ? `rgba(214,214,214,${(idleDim + 0.05).toFixed(3)})` : '#fafafa';
+    drawRounded(cupX - (topW * 0.5 - 0.4 * u), lidTopY, topW - 0.8 * u, 2.0 * u, 0.85 * u);
+
+    ctx.strokeStyle = mood === 'idle' ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.22)';
+    ctx.lineWidth = Math.max(0.55, 0.75 * u);
+    ctx.beginPath();
+    ctx.moveTo(cupX - topW * 0.5, rimY + 2.9 * u);
+    ctx.lineTo(cupX + topW * 0.5, rimY + 2.9 * u);
+    ctx.stroke();
+    ctx.restore();
+
+    // Steam & accent cues above white lid
+    if (mood === 'working') {
+      for (let i = 0; i < 3; i += 1) {
+        const offset = (i - 1) * 3.6 * u;
+        const phase = t * 2.4 + i * 1.15;
+        let rise = (t * 0.48 + i * 0.333) % 1.0;
+        if (rise < 0) rise += 1.0;
+        const sx = cupX + offset;
+        const y0 = lidTopY - 1.2 * u - rise * 2.2 * u;
+        const curlH = (5.8 + (i === 1 ? 1.7 : 0)) * u * (0.78 + 0.22 * Math.sin(rise * Math.PI));
+        const y1 = y0 - curlH;
+        const alpha = Math.pow(Math.sin(rise * Math.PI), 1.35) * (0.52 + 0.28 * (0.5 + 0.5 * Math.sin(phase)));
+        if (alpha > 0.015) {
+          ctx.strokeStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.85, 1.18 * u);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(sx, y0);
+          ctx.bezierCurveTo(
+            sx - 1.45 * u, y0 - curlH * 0.36,
+            sx + 1.45 * u, y0 - curlH * 0.72,
+            sx + Math.sin(phase) * 1.25 * u, y1
+          );
+          ctx.stroke();
+        }
+      }
+    } else if (mood === 'attention') {
+      const phase = t * 3.6;
+      const sx = cupX - 1.2 * u;
+      ctx.strokeStyle = 'rgba(255,194,189,0.64)';
+      ctx.lineWidth = Math.max(0.85, 1.18 * u);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, lidTopY - 1.4 * u);
+      ctx.bezierCurveTo(sx - 1.35 * u, lidTopY - 3.6 * u, sx + 1.35 * u, lidTopY - 5.6 * u, sx + Math.sin(phase) * 1.15 * u, lidTopY - 7.6 * u);
+      ctx.stroke();
+
+      const dx = cupX + topW * 0.52;
+      const dy = lidTopY - 2.2 * u;
+      const beatCycle = (((t % 1.65) + 1.65) % 1.65) / 1.65;
+      const pulseBump = beatCycle < 0.22
+        ? Math.sin((beatCycle / 0.22) * Math.PI) * 0.16
+        : (beatCycle >= 0.28 && beatCycle < 0.48 ? Math.sin(((beatCycle - 0.28) / 0.20) * Math.PI) * 0.10 : 0);
+      const dotR = 2.5 * u * (1 + pulseBump);
+      const ringR = dotR * (1 + beatCycle * 2.15);
+      const ringAlpha = Math.pow(Math.max(0, 1 - beatCycle), 1.85) * 0.46;
+      if (ringAlpha > 0.02) {
+        ctx.strokeStyle = `rgba(255,92,97,${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.75, 0.98 * u);
+        ctx.beginPath();
+        ctx.arc(dx, dy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(255,87,92,0.24)';
+      ctx.beginPath();
+      ctx.arc(dx, dy, dotR * 1.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff5c61';
+      ctx.beginPath();
+      ctx.arc(dx, dy, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (mood === 'done') {
+      for (let i = 0; i < 2; i += 1) {
+        const sx = cupX + (i === 0 ? -2.4 : 2.4) * u;
+        const phase = t * 2.1 + i * 1.3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.60)';
+        ctx.lineWidth = Math.max(0.85, 1.12 * u);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx, lidTopY - 1.3 * u);
+        ctx.bezierCurveTo(sx - 1.05 * u, lidTopY - 3.3 * u, sx + 1.05 * u, lidTopY - 5.2 * u, sx + Math.sin(phase) * 1.0 * u, lidTopY - 7.0 * u);
+        ctx.stroke();
+      }
+      drawStar(ctx, cupX - 8.6 * u, lidTopY - 3.0 * u, 2.5 * u, '#ffe085');
+      drawStar(ctx, cupX + 9.0 * u, lidTopY - 4.4 * u, 2.3 * u, '#52e6a3');
+    }
+  }
+
+  function drawZhiCameoCharacter(ctx, cx, cy, s, t, mood, cameo, pokeHop, isCompactStage) {
+    const pack = SPRITES.silverCoffee;
+    const base = pack[mood] || pack.done;
+    let img = base;
+    let nextImg = null;
+    let blend = 0;
+    let offsetY = -pokeHop * s;
+    let scaleX = 1;
+    let scaleY = 1;
+    let tiltRad = 0;
+    const p = cameo.localProgress;
+
+    const seqMap = {
+      coffeeSip: pack.dance,
+      thinking: pack.think,
+      pourOver: pack.pour,
+      coding: pack.code,
+      napStartle: pack.nap,
+      musicVibe: pack.music,
+      stretchRefresh: pack.stretch,
+    };
+    const f = seqMap[cameo.action];
+    if (f && f.length >= 4) {
+      if (p < 0.24) {
+        img = f[0];
+        if (p > 0.18) { nextImg = f[1]; blend = (p - 0.18) / 0.06; }
+        offsetY += Math.sin(t * 2.1) * s * 0.007;
+      } else if (p < 0.50) {
+        img = f[1];
+        if (p > 0.43) { nextImg = f[2]; blend = (p - 0.43) / 0.07; }
+        const wave = Math.sin(((p - 0.24) / 0.26) * Math.PI);
+        offsetY -= wave * s * 0.012;
+        tiltRad = (cameo.action === 'musicVibe' ? -0.026 : 0.014) * wave;
+      } else if (p < 0.76) {
+        img = f[2];
+        if (p > 0.69) { nextImg = f[3]; blend = (p - 0.69) / 0.07; }
+        const peak = Math.sin(((p - 0.50) / 0.26) * Math.PI);
+        offsetY -= peak * s * 0.018;
+        scaleX = 1 - peak * 0.014;
+        scaleY = 1 + peak * 0.024;
+        tiltRad = (cameo.action === 'musicVibe' ? 0.026 : -0.018) * peak;
+      } else {
+        img = f[3];
+        const settle = Math.sin(Math.min(1, (p - 0.76) / 0.24) * Math.PI);
+        offsetY -= settle * s * 0.014;
+        tiltRad = 0.014 * settle;
+      }
+    }
+
+    drawFluidSprite(ctx, {
+      img,
+      nextImg,
+      blend,
+      x: cx,
+      y: cy + offsetY,
+      size: s * (isCompactStage ? 1.06 : 1.04),
+      scaleX,
+      scaleY,
+      tiltRad,
+      flipX: 1,
+    });
+  }
+
+  function renderZhiIsleSilverCoffeeCanvas(ctx, w, h, s, opts) {
+    const { mood, t, pokeAge, moodCameoAge = 99, doneAge = 99, pokeNonce = 0, isCompactStage = false, isVerticalSide = false } = opts;
+    const isCompactPillWithText = isCompactStage && !isVerticalSide && w >= 56;
+    const stageSize = isCompactPillWithText ? Math.min(26, h - 4) : s;
+    const cx = isCompactPillWithText ? 16 : w * 0.5;
+    const cy = h * 0.52;
+    const u = stageSize / 36.0;
+
+    const cameo = evaluateZhiCameo(t, mood, pokeAge, moodCameoAge, pokeNonce, isCompactStage);
+
+    // 1. Default 4-state specialty white takeaway cup
+    const coffeeAlpha = Math.max(0, 1 - cameo.alpha * 1.25);
+    if (coffeeAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = coffeeAlpha;
+      const retreat = cameo.alpha;
+      const sc = 1 - retreat * 0.20;
+      const dropY = retreat * 2.4 * u;
+      ctx.translate(cx, cy + dropY);
+      ctx.scale(sc, sc);
+      ctx.translate(-cx, -cy);
+      drawZhiArtisanCoffeeCup(ctx, cx, cy, stageSize, t, mood, doneAge);
+      ctx.restore();
+    }
+
+    // 2. Spring pop-in in-box XiaoZhi 7-action Easter Egg cameo
+    if (cameo.alpha > 0.01) {
+      if (cameo.entryProgress > 0.02 && cameo.entryProgress < 0.98) {
+        const haloEnv = Math.sin(cameo.entryProgress * Math.PI);
+        const haloR = stageSize * (0.32 + 0.18 * cameo.entryProgress);
+        const hg = ctx.createRadialGradient(cx, cy, stageSize * 0.04, cx, cy, haloR);
+        hg.addColorStop(0, `rgba(242,199,143,${(0.22 * haloEnv).toFixed(3)})`);
+        hg.addColorStop(1, 'rgba(242,199,143,0)');
+        ctx.fillStyle = hg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const hopPop = (cameo.isClickSummoned && pokeAge >= 0 && pokeAge < 0.58)
+        ? Math.sin((pokeAge / 0.58) * Math.PI) * 0.075
+        : 0;
+      const combinedScale = zhiSpringEntryScale(cameo.entryProgress) * (1 - 0.16 * smoothStep(cameo.exitProgress));
+      const entryRiseY = (1 - smoothStep(cameo.entryProgress)) * 3.0 * u;
+      const exitDropY = smoothStep(cameo.exitProgress) * 2.2 * u;
+
+      ctx.save();
+      ctx.globalAlpha = cameo.alpha;
+      ctx.translate(cx, cy + entryRiseY + exitDropY);
+      ctx.scale(combinedScale, combinedScale);
+      ctx.translate(-cx, -cy);
+      drawZhiCameoCharacter(ctx, cx, cy, stageSize, t, mood, cameo, hopPop, isCompactStage);
+      ctx.restore();
+    }
+
+    // 3. ZhiIsle semantic coffee status label next to the cup on compact horizontal bar (静置 / 冲泡 / 停冲 / 满杯)
+    if (isCompactPillWithText) {
+      const labelMap = { idle: '静置', working: '冲泡', attention: '停冲', done: '满杯' };
+      const colorMap = {
+        idle: 'rgba(255,255,255,0.52)',
+        working: 'rgba(250,204,107,0.95)',
+        attention: 'rgba(255,128,128,0.96)',
+        done: 'rgba(87,235,163,0.95)',
+      };
+      ctx.save();
+      ctx.font = '600 11.5px "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = colorMap[mood] || colorMap.idle;
+      ctx.fillText(labelMap[mood] || '静置', 33, h * 0.52);
+      ctx.restore();
+    }
+  }
+
   function renderStageCanvas(canvas, opts) {
     const {
       themeId, mood, t, pokeAge, arrivalAge, wasUrgentRecall,
@@ -616,6 +1095,12 @@
 
     const w = rect.width;
     const s = Math.min(rect.width, rect.height);
+
+    if (themeId === 'silverCoffee') {
+      renderZhiIsleSilverCoffeeCanvas(ctx, w, rect.height, s, opts);
+      ctx.restore();
+      return;
+    }
     const poke = (pokeAge >= 0 && pokeAge < 0.95) ? (1 - pokeAge / 0.95) : 0;
     const phase = allowExcursionHandoff ? ExcursionClock.phase(t, mood) : { kind: 'atHome', isOutside: false };
 

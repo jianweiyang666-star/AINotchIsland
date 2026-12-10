@@ -28,10 +28,17 @@ struct SkinSprites {
   DecodedSprite working;
   DecodedSprite attention;
   DecodedSprite done;
-  // For regular 5 skins: run[0..3], dance[0..3]
+  // For regular 4 action skins: run[0..3], dance[0..3]
   // For Duoduo: run[0]=run, run[1]=jump, run[2]=lick, run[3]=cute
+  // For SilverCoffee (智屿): dance[0..3] (coffeeSip) + think/pour/code/nap/music/stretch[0..3]
   DecodedSprite run[4];
   DecodedSprite dance[4];
+  DecodedSprite think[4];
+  DecodedSprite pour[4];
+  DecodedSprite code[4];
+  DecodedSprite nap[4];
+  DecodedSprite music[4];
+  DecodedSprite stretch[4];
 };
 
 enum LabelId : uint8_t {
@@ -46,6 +53,10 @@ enum LabelId : uint8_t {
   LBL_MOOD_DONE,
   LBL_MOOD_ATTENTION,
   LBL_MOOD_OFFLINE,
+  LBL_SC_MOOD_IDLE,
+  LBL_SC_MOOD_WORKING,
+  LBL_SC_MOOD_DONE,
+  LBL_SC_MOOD_ATTENTION,
   LBL_PORTAL_TITLE,
   LBL_PORTAL_HINT,
   LBL_WIFI_CONNECTING,
@@ -65,6 +76,10 @@ static const char* kLabelFiles[LBL_COUNT] = {
   "/labels/mood_done.a8",
   "/labels/mood_attention.a8",
   "/labels/mood_offline.a8",
+  "/labels/sc_mood_idle.a8",
+  "/labels/sc_mood_working.a8",
+  "/labels/sc_mood_done.a8",
+  "/labels/sc_mood_attention.a8",
   "/labels/portal_title.a8",
   "/labels/portal_hint.a8",
   "/labels/wifi_connecting.a8",
@@ -214,18 +229,28 @@ private:
       for (int i = 0; i < 4; i++) drop(s.run[i]);
       for (int i = 0; i < 4; i++) { s.dance[i].data = nullptr; s.dance[i].w = s.dance[i].h = 0; }
     } else {
-      for (int i = 0; i < 4; i++) { drop(s.run[i]); drop(s.dance[i]); }
+      for (int i = 0; i < 4; i++) {
+        drop(s.run[i]);
+        drop(s.dance[i]);
+        drop(s.think[i]);
+        drop(s.pour[i]);
+        drop(s.code[i]);
+        drop(s.nap[i]);
+        drop(s.music[i]);
+        drop(s.stretch[i]);
+      }
     }
     s.loaded = false;
   }
 
   void loadSkin(SkinId id) {
-    // Keep plenty of PSRAM headroom (each 168x168 skin uses ~1 MB uncompressed)
-    if (ESP.getFreePsram() < 1500U * 1024U) {
+    // Keep plenty of PSRAM headroom (SilverCoffee 32 frames uses ~2.7MB; regular skins use ~1MB)
+    uint32_t needKB = (id == SKIN_SILVER_COFFEE) ? 3200U : 1600U;
+    if (ESP.getFreePsram() < needKB * 1024U) {
       for (uint8_t i = 0; i < SKIN_COUNT; i++) {
         if (i != (uint8_t)id && skins_[i].loaded) {
           unloadSkin(i);
-          if (ESP.getFreePsram() >= 1500U * 1024U) break;
+          if (ESP.getFreePsram() >= needKB * 1024U) break;
         }
       }
     }
@@ -253,6 +278,23 @@ private:
       s.dance[1] = s.run[1];
       s.dance[2] = s.run[3];
       s.dance[3] = s.done;
+    } else if (id == SKIN_SILVER_COFFEE) {
+      for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof(path), "/sprites/sc_dance_%d.zsp", i + 1);
+        loadZsp(path, s.dance[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_think_%d.zsp", i + 1);
+        loadZsp(path, s.think[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_pour_%d.zsp", i + 1);
+        loadZsp(path, s.pour[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_code_%d.zsp", i + 1);
+        loadZsp(path, s.code[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_nap_%d.zsp", i + 1);
+        loadZsp(path, s.nap[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_music_%d.zsp", i + 1);
+        loadZsp(path, s.music[i]);
+        snprintf(path, sizeof(path), "/sprites/sc_stretch_%d.zsp", i + 1);
+        loadZsp(path, s.stretch[i]);
+      }
     } else {
       for (int i = 0; i < 4; i++) {
         snprintf(path, sizeof(path), "/sprites/%s_run_%d.zsp", meta.prefix, i + 1);

@@ -129,6 +129,9 @@ function renderPickers(){
   document.getElementById('rotBtn').textContent='竖屏方向：'+(curState.rotate180?'翻转180°':'正向');
 }
 
+function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function escAttr(s){return escHtml(s).replace(/'/g,'&#39;');}
+
 async function loadStatus(){
   try{
     const r=await fetch('/api/status');
@@ -151,7 +154,7 @@ async function loadStatus(){
       sl.innerHTML='<div style="font-size:12px;color:var(--muted)">暂无已保存 WiFi</div>';
     }else{
       sl.innerHTML=d.savedWifis.map(w=>
-        `<div class="list-item"><span>📶 ${w}</span><button class="del" onclick="delWifi('${w.replace(/'/g,"\\'")}')">删除</button></div>`
+        `<div class="list-item"><span>📶 ${escHtml(w)}</span><button class="del" data-ssid="${escAttr(w)}" onclick="delWifi(this.dataset.ssid)">删除</button></div>`
       ).join('');
     }
     renderPickers();
@@ -166,7 +169,7 @@ async function scanWifi(){
     const list=await r.json();
     if(!list.length){box.innerHTML='<div style="font-size:12px;color:var(--muted);padding:6px">未扫到 2.4GHz 网络，请重试</div>';return;}
     box.innerHTML=list.map(n=>
-      `<div class="scan-item" onclick="pickSsid('${n.ssid.replace(/'/g,"\\'")}')"><span>${n.ssid}</span><span style="color:var(--muted)">${n.rssi} dBm ${n.open?'开放':'🔒'}</span></div>`
+      `<div class="scan-item" data-ssid="${escAttr(n.ssid)}" onclick="pickSsid(this.dataset.ssid)"><span>${escHtml(n.ssid)}</span><span style="color:var(--muted)">${n.rssi} dBm ${n.open?'开放':'🔒'}</span></div>`
     ).join('');
   }catch(e){box.innerHTML='<div style="font-size:12px;color:var(--red);padding:6px">扫描失败</div>';}
 }
@@ -260,7 +263,7 @@ public:
       gState.update([](IslandState& s) { s.configDirty = false; });
     }
 
-    if (pendingReconnect_) {
+    if (pendingReconnect_ && (millis() >= reconnectAtMs_)) {
       pendingReconnect_ = false;
       startStationConnect();
       return;
@@ -320,6 +323,7 @@ private:
   bool apActive_ = false;
   bool connecting_ = false;
   bool pendingReconnect_ = false;
+  uint32_t reconnectAtMs_ = 0;
   bool mdnsStarted_ = false;
   uint32_t connectStartMs_ = 0;
   uint32_t lastHealthCheckMs_ = 0;
@@ -538,6 +542,7 @@ private:
       if (ssid.length() > 0) {
         addOrUpdateWifi(ssid, pass);
         pendingReconnect_ = true;
+        reconnectAtMs_ = millis() + 250UL;
         Serial.printf("{\"ok\":true,\"msg\":\"wifi_saved\",\"ssid\":\"%s\"}\n", ssid.c_str());
       }
       return;
@@ -732,6 +737,7 @@ private:
       addOrUpdateWifi(ssid, pass);
       server_.send(200, "application/json", "{\"ok\":true}");
       pendingReconnect_ = true;
+      reconnectAtMs_ = millis() + 450UL;
     });
 
     server_.on("/api/wifi/delete", HTTP_POST, [this, sendCors]() {

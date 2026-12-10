@@ -148,13 +148,13 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return "鲸鱼娘盖鲸鱼被呼呼大睡 zZz"
 
         case (.silverCoffee, .attention):
-            return red > 0 ? "银咖君推眼镜思考：\(red) 条等你拍板 💡" : "银咖君托腮亮灯泡等你确认啦 💡"
+            return red > 0 ? "暂停等待确认 · \(red) 条待处理" : "需要你确认一下"
         case (.silverCoffee, .working):
-            return yellow > 0 ? "银咖君端电脑盯着 \(yellow) 个任务 💻" : "银咖君边喝手冲边认真写代码 💻"
+            return yellow > 0 ? "正在冲泡 · \(yellow) 个进行中" : "手冲萃取中"
         case (.silverCoffee, .done):
-            return green > 0 ? "银咖君举咖啡比耶！\(green) 个快验收 ☕" : "任务搞定，银咖君干杯庆祝一下 ☕"
+            return green > 0 ? "这杯冲好了 · \(green) 个待查看" : "任务已完成"
         case (.silverCoffee, .idle):
-            return "银咖君摘掉眼镜盖被补觉中 zZz"
+            return "静置守候中"
         }
     }
 
@@ -172,7 +172,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .mochiGhost: return "点我亮星芒 · 支持 8 大 AI Agent 平台监控"
         case .appleAura: return "点我干杯互动 · 支持 8 大 AI Agent 平台监控"
         case .deepseekWhale: return "点我投喂互动 · 支持 8 大 AI Agent 平台监控"
-        case .silverCoffee: return "点我干杯互动 · 银发手绘专属桌宠皮肤"
+        case .silverCoffee: return "点一下咖啡，召唤银咖 7 套手绘彩蛋"
         }
     }
 
@@ -190,7 +190,16 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .deepseekWhale:
             pool = ["像素少了，饭量可不会少！🍚", "来杯鲸鱼热咖啡，元气满格 ☕", "鲸鱼娘随时待命陪你写代码！✨"]
         case .silverCoffee:
-            pool = ["来口深烘美式，代码思路瞬间在线 ☕", "推一下眼镜，灵感灯泡叮一下就亮 💡", "刚跑完步活动筋骨，随时陪你开干 ✨"]
+            pool = [
+                "来口深烘美式，缓一下",
+                "推一下眼镜，灵感亮灯啦",
+                "银咖现磨手冲中，稍等",
+                "指尖起飞，全力敲代码中",
+                "戴上耳机，听首歌松口气",
+                "伸个大懒腰，满血复活啦",
+                "差点打盹，扶眼镜继续盯"
+            ]
+            return pool[max(0, count - 1) % pool.count]
         }
         return pool[abs(count) % pool.count]
     }

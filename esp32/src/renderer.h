@@ -168,6 +168,7 @@ public:
     if (st.pokeNonce != lastPokeNonce_) {
       lastPokeNonce_ = st.pokeNonce;
       pokeStartMs_ = nowMs;
+      zhiPokeSlot_ = (zhiPokeSlot_ % 7) + 1;
       spawnPokeBurst(SCREEN_W * 0.5f, 166.0f);
     }
 
@@ -185,6 +186,16 @@ public:
     bool macLinked = (st.linkSource != LINK_NONE) && ((nowMs - st.lastSyncMs) < MAC_LINK_TIMEOUT_MS);
     bool isLocalDemo = !macLinked && st.localPreviewActive;
     MoodId effectiveMood = macLinked ? st.mood : (isLocalDemo ? st.localPreviewMood : MOOD_IDLE);
+
+    if (effectiveMood != lastEffectiveMood_) {
+      if (effectiveMood == MOOD_ATTENTION || effectiveMood == MOOD_DONE) {
+        moodCameoStartMs_ = nowMs;
+      }
+      if (effectiveMood == MOOD_DONE) {
+        doneEnteredStartMs_ = nowMs;
+      }
+      lastEffectiveMood_ = effectiveMood;
+    }
 
     // Counts shown on HUD (demo counts during double-click preview so effects shine!)
     uint16_t showRed    = macLinked ? st.redCount    : (isLocalDemo && effectiveMood == MOOD_ATTENTION ? 1 : 0);
@@ -230,129 +241,128 @@ public:
     // 4. Grounded Perspective Spotlight Stage Floor (y = 244)
     drawStageFloor(effectiveMood, skinMeta, t, breath);
 
-    // 5. Mascot Choreography + Real Foot-Anchored Squash & Stretch Physics
+    // 5. Mascot Choreography — ZhiIsle Specialty White Coffee Cup + 7-Action Cameo for SilverCoffee!
     float pokeAge = (pokeStartMs_ > 0 && nowMs >= pokeStartMs_) ? ((nowMs - pokeStartMs_) / 1000.0f) : 99.0f;
+    float moodCameoAge = (moodCameoStartMs_ > 0 && nowMs >= moodCameoStartMs_) ? ((nowMs - moodCameoStartMs_) / 1000.0f) : 99.0f;
+    float doneAge = (doneEnteredStartMs_ > 0 && nowMs >= doneEnteredStartMs_) ? ((nowMs - doneEnteredStartMs_) / 1000.0f) : 99.0f;
     float offsetX = 0.0f;
     float offsetY = 0.0f;
     float scaleX = 1.0f;
     float scaleY = 1.0f;
     bool flipX = false;
-    const DecodedSprite* curSprite = &sprites.idle;
 
-    if (pokeAge < 0.72f && sprites.done.valid()) {
-      curSprite = &sprites.done;
-      float p = pokeAge / 0.72f;
-      if (p < 0.15f) {
-        // Anticipation crouch
-        float c = sinf((p / 0.15f) * 3.14159f);
-        scaleY = 1.0f - 0.11f * c;
-        scaleX = 1.0f + 0.09f * c;
-      } else if (p < 0.80f) {
-        // High celebratory star-jump
-        float jp = (p - 0.15f) / 0.65f;
-        float arc = sinf(jp * 3.14159f);
-        offsetY = -arc * 28.0f;
-        scaleY = 1.0f + 0.09f * arc;
-        scaleX = 1.0f - 0.06f * arc;
-      } else {
-        // Soft elastic landing squash
-        float lp = (p - 0.80f) / 0.20f;
-        float sq = sinf(lp * 3.14159f);
-        scaleY = 1.0f - 0.10f * sq;
-        scaleX = 1.0f + 0.08f * sq;
-      }
-    } else if (effectiveMood == MOOD_IDLE) {
-      curSprite = &sprites.idle;
-      float b = sinf(t * 2.0f);
-      scaleY = 1.0f + 0.034f * b;
-      scaleX = 1.0f - 0.026f * b;
-      offsetY = -max(0.0f, b) * 2.5f;
-    } else if (effectiveMood == MOOD_WORKING) {
-      if (skinMeta.isDuoduo) {
-        // Duoduo plays across the full 240px portrait stage: run -> jump -> lick -> cute
-        float cycle = fmodf(t, 11.0f);
-        if (cycle < 4.4f) {
-          curSprite = &sprites.run[0];
-          float patrol = sinf(cycle * 1.45f);
-          float vel = cosf(cycle * 1.45f);
-          offsetX = patrol * 30.0f;
+    if (st.skin == SKIN_SILVER_COFFEE) {
+      drawZhiIsleSilverCoffeeStage(sprites, effectiveMood, t, pokeAge, moodCameoAge, doneAge);
+    } else {
+      const DecodedSprite* curSprite = &sprites.idle;
+      if (pokeAge < 0.72f && sprites.done.valid()) {
+        curSprite = &sprites.done;
+        float p = pokeAge / 0.72f;
+        if (p < 0.15f) {
+          float c = sinf((p / 0.15f) * 3.14159f);
+          scaleY = 1.0f - 0.11f * c;
+          scaleX = 1.0f + 0.09f * c;
+        } else if (p < 0.80f) {
+          float jp = (p - 0.15f) / 0.65f;
+          float arc = sinf(jp * 3.14159f);
+          offsetY = -arc * 28.0f;
+          scaleY = 1.0f + 0.09f * arc;
+          scaleX = 1.0f - 0.06f * arc;
+        } else {
+          float lp = (p - 0.80f) / 0.20f;
+          float sq = sinf(lp * 3.14159f);
+          scaleY = 1.0f - 0.10f * sq;
+          scaleX = 1.0f + 0.08f * sq;
+        }
+      } else if (effectiveMood == MOOD_IDLE) {
+        curSprite = &sprites.idle;
+        float b = sinf(t * 2.0f);
+        scaleY = 1.0f + 0.034f * b;
+        scaleX = 1.0f - 0.026f * b;
+        offsetY = -max(0.0f, b) * 2.5f;
+      } else if (effectiveMood == MOOD_WORKING) {
+        if (skinMeta.isDuoduo) {
+          float cycle = fmodf(t, 11.0f);
+          if (cycle < 4.4f) {
+            curSprite = &sprites.run[0];
+            float patrol = sinf(cycle * 1.45f);
+            float vel = cosf(cycle * 1.45f);
+            offsetX = patrol * 30.0f;
+            flipX = (vel < 0);
+            float step = fabsf(sinf(cycle * 8.5f));
+            offsetY = -step * 9.0f;
+            scaleY = 0.95f + step * 0.09f;
+            scaleX = 1.04f - step * 0.07f;
+          } else if (cycle < 6.2f) {
+            curSprite = &sprites.run[1];
+            float jp = fmodf(cycle - 4.4f, 0.9f) / 0.9f;
+            float arc = sinf(jp * 3.14159f);
+            offsetY = -arc * 22.0f;
+            scaleY = 0.94f + arc * 0.14f;
+            scaleX = 1.05f - arc * 0.10f;
+          } else if (cycle < 8.6f) {
+            curSprite = &sprites.run[2];
+            float b = sinf(t * 4.2f);
+            scaleY = 1.0f + 0.03f * b;
+            scaleX = 1.0f - 0.02f * b;
+          } else {
+            curSprite = &sprites.run[3];
+            float b = sinf(t * 4.5f);
+            scaleY = 1.0f + 0.04f * b;
+            scaleX = 1.0f - 0.03f * b;
+          }
+        } else {
+          int frame = ((int)(t * 8.5f)) % 4;
+          curSprite = sprites.run[frame].valid() ? &sprites.run[frame] : &sprites.working;
+          float patrol = sinf(t * 1.15f);
+          float vel = cosf(t * 1.15f);
+          offsetX = patrol * 28.0f;
           flipX = (vel < 0);
-          float step = fabsf(sinf(cycle * 8.5f));
-          offsetY = -step * 9.0f;
+          float step = fabsf(sinf(t * 8.5f * 1.57f));
+          offsetY = -step * 8.5f;
           scaleY = 0.95f + step * 0.09f;
           scaleX = 1.04f - step * 0.07f;
-        } else if (cycle < 6.2f) {
-          curSprite = &sprites.run[1]; // playful leap
-          float jp = fmodf(cycle - 4.4f, 0.9f) / 0.9f;
-          float arc = sinf(jp * 3.14159f);
-          offsetY = -arc * 22.0f;
-          scaleY = 0.94f + arc * 0.14f;
-          scaleX = 1.05f - arc * 0.10f;
-        } else if (cycle < 8.6f) {
-          curSprite = &sprites.run[2]; // grooming lick
-          float b = sinf(t * 4.2f);
-          scaleY = 1.0f + 0.03f * b;
-          scaleX = 1.0f - 0.02f * b;
-        } else {
-          curSprite = &sprites.run[3]; // cute head-tilt
-          float b = sinf(t * 4.5f);
-          scaleY = 1.0f + 0.04f * b;
-          scaleX = 1.0f - 0.03f * b;
         }
-      } else {
-        // Wide lively 4-frame sprint patrol utilizing full 240px portrait width
-        int frame = ((int)(t * 8.5f)) % 4;
-        curSprite = sprites.run[frame].valid() ? &sprites.run[frame] : &sprites.working;
-        float patrol = sinf(t * 1.15f);
-        float vel = cosf(t * 1.15f);
-        offsetX = patrol * 28.0f;
-        flipX = (vel < 0);
-        float step = fabsf(sinf(t * 8.5f * 1.57f));
-        offsetY = -step * 8.5f;
-        scaleY = 0.95f + step * 0.09f;
-        scaleX = 1.04f - step * 0.07f;
+      } else if (effectiveMood == MOOD_DONE) {
+        int frame = ((int)(t * 6.5f)) % 4;
+        curSprite = sprites.dance[frame].valid() ? &sprites.dance[frame] : &sprites.done;
+        float beat = fabsf(sinf(t * 6.5f));
+        offsetY = -beat * 15.0f;
+        offsetX = sinf(t * 3.25f) * 11.0f;
+        scaleY = 0.92f + beat * 0.15f;
+        scaleX = 1.07f - beat * 0.11f;
+      } else { // MOOD_ATTENTION
+        curSprite = sprites.attention.valid() ? &sprites.attention : &sprites.idle;
+        float phase = fmodf(t, 1.35f);
+        if (phase < 0.28f) {
+          float arc = sinf((phase / 0.28f) * 3.14159f);
+          offsetY = -arc * 18.0f;
+          scaleY = 0.93f + arc * 0.15f;
+          scaleX = 1.06f - arc * 0.10f;
+        } else if (phase < 0.36f) {
+          float sq = sinf(((phase - 0.28f) / 0.08f) * 3.14159f);
+          scaleY = 1.0f - 0.11f * sq;
+          scaleX = 1.0f + 0.09f * sq;
+        } else if (phase < 0.60f) {
+          float arc = sinf(((phase - 0.36f) / 0.24f) * 3.14159f);
+          offsetY = -arc * 12.0f;
+          scaleY = 0.95f + arc * 0.12f;
+          scaleX = 1.04f - arc * 0.08f;
+        } else if (phase < 0.85f) {
+          offsetX = sinf((phase - 0.60f) * 38.0f) * 3.5f;
+        }
       }
-    } else if (effectiveMood == MOOD_DONE) {
-      int frame = ((int)(t * 6.5f)) % 4;
-      curSprite = sprites.dance[frame].valid() ? &sprites.dance[frame] : &sprites.done;
-      float beat = fabsf(sinf(t * 6.5f));
-      offsetY = -beat * 15.0f;
-      offsetX = sinf(t * 3.25f) * 11.0f;
-      scaleY = 0.92f + beat * 0.15f;
-      scaleX = 1.07f - beat * 0.11f;
-    } else { // MOOD_ATTENTION
-      curSprite = sprites.attention.valid() ? &sprites.attention : &sprites.idle;
-      float phase = fmodf(t, 1.35f);
-      if (phase < 0.28f) {
-        float arc = sinf((phase / 0.28f) * 3.14159f);
-        offsetY = -arc * 18.0f;
-        scaleY = 0.93f + arc * 0.15f;
-        scaleX = 1.06f - arc * 0.10f;
-      } else if (phase < 0.36f) {
-        // Juicy landing squash
-        float sq = sinf(((phase - 0.28f) / 0.08f) * 3.14159f);
-        scaleY = 1.0f - 0.11f * sq;
-        scaleX = 1.0f + 0.09f * sq;
-      } else if (phase < 0.60f) {
-        float arc = sinf(((phase - 0.36f) / 0.24f) * 3.14159f);
-        offsetY = -arc * 12.0f;
-        scaleY = 0.95f + arc * 0.12f;
-        scaleX = 1.04f - arc * 0.08f;
-      } else if (phase < 0.85f) {
-        // Urgent subtle side wiggle
-        offsetX = sinf((phase - 0.60f) * 38.0f) * 3.5f;
+
+      // 6. Dynamic Ground Contact Shadow beneath Mascot
+      float jumpH = max(0.0f, -offsetY);
+      int shRx = max(24, (int)(48 * scaleX - jumpH * 0.65f));
+      int shRy = max(4,  (int)(8 - jumpH * 0.14f));
+      canvas_.fillEllipse((int)(120 + offsetX), 245, shRx, shRy, rgb565(12, 14, 22));
+
+      // 7. Blit Hero 168x168 Mascot with Real Foot-Anchored Squash & Stretch!
+      if (curSprite && curSprite->valid()) {
+        blitSpriteA8Scaled(*curSprite, 120.0f + offsetX, 247.0f + offsetY, scaleX, scaleY, flipX, 255);
       }
-    }
-
-    // 6. Dynamic Ground Contact Shadow beneath Mascot
-    float jumpH = max(0.0f, -offsetY);
-    int shRx = max(24, (int)(48 * scaleX - jumpH * 0.65f));
-    int shRy = max(4,  (int)(8 - jumpH * 0.14f));
-    canvas_.fillEllipse((int)(120 + offsetX), 245, shRx, shRy, rgb565(12, 14, 22));
-
-    // 7. Blit Hero 168x168 Mascot with Real Foot-Anchored Squash & Stretch!
-    if (curSprite && curSprite->valid()) {
-      blitSpriteA8Scaled(*curSprite, 120.0f + offsetX, 247.0f + offsetY, scaleX, scaleY, flipX);
     }
 
     // 8. Working Horizon Comet Energy Bar
@@ -360,8 +370,8 @@ public:
       drawWorkingEnergyWave(t, skinMeta);
     }
 
-    // 9. Attention Floating Coral "!" Alert Orb
-    if (effectiveMood == MOOD_ATTENTION) {
+    // 9. Attention Floating Coral "!" Alert Orb (non-ZhiIsle skins; ZhiIsle shows radar dot on cup lid)
+    if (effectiveMood == MOOD_ATTENTION && st.skin != SKIN_SILVER_COFFEE) {
       int bx = 194;
       int by = (int)(84 + sinf(t * 7.5f) * 4.5f);
       canvas_.fillCircle(bx, by, 14, rgb565(255, 68, 78));
@@ -398,6 +408,10 @@ private:
   uint32_t lastFrameMs_ = 0;
   uint32_t lastPokeNonce_ = 0;
   uint32_t pokeStartMs_ = 0;
+  uint32_t moodCameoStartMs_ = 0;
+  uint32_t doneEnteredStartMs_ = 0;
+  MoodId lastEffectiveMood_ = MOOD_IDLE;
+  uint8_t zhiPokeSlot_ = 0;
 
   float curAuraR_ = 150, curAuraG_ = 165, curAuraB_ = 200;
   static constexpr int kMaxParticles = 22;
@@ -551,9 +565,9 @@ private:
 
   // Foot-anchored fixed-point scaled 8-bit anti-aliased sprite blitter (zero float math per pixel!)
   void blitSpriteA8Scaled(const DecodedSprite& sp, float footCenterX, float footY,
-                          float scaleX, float scaleY, bool flipX) {
+                          float scaleX, float scaleY, bool flipX, uint8_t globalAlpha = 255) {
     uint16_t* fb = (uint16_t*)canvas_.getBuffer();
-    if (!fb || !sp.valid()) return;
+    if (!fb || !sp.valid() || globalAlpha < 6) return;
 
     int dstW = max(1, (int)roundf(sp.w * scaleX));
     int dstH = max(1, (int)roundf(sp.h * scaleY));
@@ -587,6 +601,10 @@ private:
         const uint8_t* p = srcRow + rx * 3;
         uint8_t a = p[2];
         if (a < 6) continue;
+        if (globalAlpha < 252) {
+          a = (uint8_t)(((uint16_t)a * globalAlpha) >> 8);
+          if (a < 6) continue;
+        }
         uint16_t fg = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
         if (a >= 250) {
           dstRow[x] = __builtin_bswap16(fg);
@@ -594,6 +612,306 @@ private:
           uint16_t bg = __builtin_bswap16(dstRow[x]);
           dstRow[x] = __builtin_bswap16(blend565(bg, fg, a));
         }
+      }
+    }
+  }
+
+  // ============================================================================
+  // ZhiIsle (智屿) 240x320 Portrait Stage: White Specialty Coffee Cup + 7-Action Cameo
+  // ============================================================================
+  static inline float zhiSmooth(float x) {
+    float c = constrain(x, 0.0f, 1.0f);
+    return c * c * (3.0f - 2.0f * c);
+  }
+
+  static inline float zhiSpringScale(float p) {
+    float c = constrain(p, 0.0f, 1.0f);
+    if (c >= 1.0f) return 1.0f;
+    return 0.74f + 0.26f * (1.0f - expf(-6.8f * c) * cosf(c * 8.4f));
+  }
+
+  void drawZhiMiniStar(int cx, int cy, int r, uint16_t col) {
+    if (r < 2) return;
+    canvas_.drawFastHLine(cx - r, cy, r * 2 + 1, col);
+    canvas_.drawFastVLine(cx, cy - r, r * 2 + 1, col);
+    int d = max(1, r / 3);
+    canvas_.fillRect(cx - d, cy - d, d * 2 + 1, d * 2 + 1, col);
+    canvas_.drawPixel(cx, cy, TFT_WHITE);
+  }
+
+  void drawZhiSteamCurl(float sx, float y0, float curlH, float phase, uint8_t cr, uint8_t cg, uint8_t cb, float alpha) {
+    if (alpha < 0.04f) return;
+    uint16_t col = rgb565((uint8_t)(cr * alpha), (uint8_t)(cg * alpha), (uint8_t)(cb * alpha));
+    const int steps = 12;
+    int prevX = (int)roundf(sx);
+    int prevY = (int)roundf(y0);
+    for (int i = 1; i <= steps; i++) {
+      float f = (float)i / steps;
+      float sway = sinf(phase + f * 4.4f) * (5.2f * sinf(f * 3.14159f));
+      int nx = (int)roundf(sx + sway);
+      int ny = (int)roundf(y0 - f * curlH);
+      canvas_.drawLine(prevX, prevY, nx, ny, col);
+      canvas_.drawLine(prevX + 1, prevY, nx + 1, ny, col);
+      prevX = nx;
+      prevY = ny;
+    }
+  }
+
+  void drawZhiArtisanCoffeeCup(MoodId mood, float t, float doneAge, float cupScale, float cupAlpha) {
+    if (cupAlpha < 0.04f) return;
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (!fb) return;
+
+    const float u = 4.6f * cupScale;
+    float rattleX = 0.0f;
+    float bobY = 0.0f;
+    if (mood == MOOD_WORKING) {
+      bobY = sinf(t * 2.1f) * 2.2f;
+    } else if (mood == MOOD_ATTENTION) {
+      float pos = fmodf(t, 2.4f);
+      if (pos < 0.36f) {
+        float env = sinf((pos / 0.36f) * 3.14159f);
+        rattleX = sinf(pos * 42.0f) * env * 3.8f;
+      }
+    } else if (mood == MOOD_DONE) {
+      bobY = sinf(t * 2.3f) * 2.6f;
+    }
+
+    float cx = 120.0f + rattleX;
+    float baseY = 232.0f + bobY + (1.0f - cupScale) * 14.0f;
+    float topW = 16.5f * u;
+    float botW = 11.6f * u;
+    float bodyH = 15.6f * u;
+    float rimY = baseY - bodyH;
+    float lidTopY = rimY - 2.6f * u;
+
+    // Ground contact shadow + minimalist hairline
+    canvas_.fillEllipse((int)cx, 245, (int)(botW * 0.68f), 7, rgb565(12, 14, 22));
+    uint8_t gl = (uint8_t)((mood == MOOD_IDLE ? 48 : 88) * cupAlpha);
+    canvas_.drawFastHLine((int)(cx - botW * 0.72f), (int)(baseY + 5), (int)(botW * 1.44f), rgb565(gl, gl, gl));
+
+    float idleDim = (mood == MOOD_IDLE) ? (0.62f + 0.06f * (0.5f + 0.5f * sinf(t * 0.8f))) : 1.0f;
+    float sy0 = rimY + 4.4f * u;
+    float sy1 = baseY - 3.0f * u;
+
+    // Semantic deep-espresso sleeve RGB
+    uint8_t slR0 = 84, slG0 = 71, slB0 = 61;
+    uint8_t slR1 = 56, slG1 = 48, slB1 = 41;
+    if (mood == MOOD_IDLE) {
+      slR0 = 66; slG0 = 66; slB0 = 70;
+      slR1 = 44; slG1 = 44; slB1 = 48;
+    } else if (mood == MOOD_ATTENTION) {
+      slR0 = 96; slG0 = 54; slB0 = 60;
+      slR1 = 66; slG1 = 38; slB1 = 44;
+    } else if (mood == MOOD_DONE) {
+      slR0 = 90; slG0 = 80; slB0 = 64;
+      slR1 = 60; slG1 = 54; slB1 = 44;
+    }
+
+    // Done champagne shimmer sweep calculation
+    bool hasShimmer = false;
+    float shimBandX = 0.0f;
+    float shimAlpha = 0.0f;
+    if (mood == MOOD_DONE) {
+      float per = fmodf(t, 8.5f);
+      float sp = -1.0f;
+      if (doneAge >= 0.0f && doneAge < 1.15f) sp = doneAge / 1.15f;
+      else if (per < 1.05f) sp = per / 1.05f;
+      if (sp >= 0.0f && sp <= 1.0f) {
+        hasShimmer = true;
+        shimBandX = (cx - topW * 0.9f) + zhiSmooth(sp) * (topW * 1.8f);
+        shimAlpha = 0.42f * sinf(sp * 3.14159f) * cupAlpha;
+      }
+    }
+
+    // Scanline-render tapered pure-white paper cup + wrapped espresso sleeve directly to PSRAM fb
+    int yStart = max(0, (int)ceilf(rimY + 1.8f * u));
+    int yEnd = min(SCREEN_H - 1, (int)floorf(baseY));
+    uint8_t a8 = (uint8_t)(constrain(cupAlpha, 0.0f, 1.0f) * 255.0f);
+    for (int y = yStart; y <= yEnd; y++) {
+      float fy = (float)(y - yStart) / max(1.0f, (float)(yEnd - yStart));
+      float halfW = (topW + (botW - topW) * fy) * 0.5f;
+      int x0 = max(0, (int)floorf(cx - halfW));
+      int x1 = min(SCREEN_W - 1, (int)ceilf(cx + halfW));
+      bool inSleeve = (y >= (int)sy0 && y <= (int)sy1);
+      bool isSleeveRim = (y == (int)sy0 || y == (int)sy0 + 1);
+      uint16_t* row = fb + y * SCREEN_W;
+      for (int x = x0; x <= x1; x++) {
+        float fx = constrain((x - (cx - halfW)) / max(1.0f, halfW * 2.0f), 0.0f, 1.0f);
+        uint8_t r, g, b;
+        if (inSleeve) {
+          r = (uint8_t)(slR0 + (slR1 - slR0) * fx);
+          g = (uint8_t)(slG0 + (slG1 - slG0) * fx);
+          b = (uint8_t)(slB0 + (slB1 - slB0) * fx);
+          if (isSleeveRim) {
+            r = min<int>(255, r + 26);
+            g = min<int>(255, g + 26);
+            b = min<int>(255, b + 26);
+          }
+        } else {
+          // Pure white specialty paper cup with subtle cylindrical shading & left highlight
+          float shade = (1.0f - 0.14f * fx) * idleDim;
+          if (fx > 0.14f && fx < 0.27f && mood != MOOD_IDLE) {
+            shade = min(1.0f, shade + 0.08f);
+          }
+          r = (uint8_t)(252 * shade);
+          g = (uint8_t)(252 * shade);
+          b = (uint8_t)(250 * shade);
+        }
+        if (hasShimmer) {
+          float diagX = shimBandX - (fy - 0.5f) * 26.0f;
+          float d = fabsf((float)x - diagX);
+          if (d < 14.0f) {
+            float k = (1.0f - d / 14.0f) * shimAlpha;
+            r = (uint8_t)min<float>(255.0f, r + (255.0f - r) * k);
+            g = (uint8_t)min<float>(255.0f, g + (246.0f - g) * k);
+            b = (uint8_t)min<float>(255.0f, b + (212.0f - b) * k);
+          }
+        }
+        uint16_t fg = rgb565(r, g, b);
+        if (a8 >= 250) {
+          row[x] = __builtin_bswap16(fg);
+        } else {
+          uint16_t bg = __builtin_bswap16(row[x]);
+          row[x] = __builtin_bswap16(blend565(bg, fg, a8));
+        }
+      }
+    }
+
+    // Center live semantic status dot on the dark sleeve
+    int badgeY = (int)((sy0 + sy1) * 0.5f);
+    float bp = (mood == MOOD_WORKING || mood == MOOD_ATTENTION)
+             ? (1.0f + 0.12f * sinf(t * (mood == MOOD_ATTENTION ? 5.2f : 3.0f))) : 1.0f;
+    int br = max(3, (int)roundf(1.65f * u * bp));
+    uint8_t dr = 110, dg = 115, db = 122;
+    if (mood == MOOD_WORKING)        { dr = 250; dg = 199; db = 112; }
+    else if (mood == MOOD_ATTENTION) { dr = 255; dg = 92;  db = 98;  }
+    else if (mood == MOOD_DONE)      { dr = 72;  dg = 235; db = 158; }
+    if (mood != MOOD_IDLE) {
+      canvas_.fillCircle((int)cx, badgeY, (int)(br * 1.85f),
+                         rgb565((uint8_t)(dr * 0.34f * cupAlpha), (uint8_t)(dg * 0.34f * cupAlpha), (uint8_t)(db * 0.34f * cupAlpha)));
+    }
+    canvas_.fillCircle((int)cx, badgeY, br,
+                       rgb565((uint8_t)(dr * cupAlpha), (uint8_t)(dg * cupAlpha), (uint8_t)(db * cupAlpha)));
+
+    // 2-tier pure white overhanging sip lid
+    uint8_t l1 = (uint8_t)(250 * idleDim * cupAlpha);
+    uint8_t l2 = (uint8_t)(234 * idleDim * cupAlpha);
+    int lbW = (int)(topW + 2.8f * u);
+    int lbH = max(4, (int)(2.2f * u));
+    int ltW = (int)(topW - 0.6f * u);
+    int ltH = max(4, (int)(2.1f * u));
+    canvas_.fillRoundRect((int)(cx - lbW * 0.5f), (int)(rimY + 0.2f * u), lbW, lbH, max(2, (int)(0.9f * u)), rgb565(l2, l2, l2));
+    canvas_.fillRoundRect((int)(cx - ltW * 0.5f), (int)lidTopY, ltW, ltH, max(2, (int)(0.85f * u)), rgb565(l1, l1, l1));
+    canvas_.drawFastHLine((int)(cx - topW * 0.5f), (int)(rimY + 2.5f * u), (int)topW, rgb565(45, 45, 50));
+
+    // Mood-specific steam & accents above the white lid
+    if (mood == MOOD_WORKING) {
+      for (int idx = 0; idx < 3; idx++) {
+        float ox = (idx - 1) * 4.2f * u;
+        float ph = t * 2.4f + idx * 1.15f;
+        float rise = fmodf(t * 0.48f + idx * 0.333f, 1.0f);
+        float y0 = lidTopY - 5.0f - rise * 10.0f;
+        float ch = (26.0f + (idx == 1 ? 8.0f : 0.0f)) * cupScale;
+        float bell = powf(sinf(rise * 3.14159f), 1.35f) * 0.82f * cupAlpha;
+        drawZhiSteamCurl(cx + ox, y0, ch, ph, 255, 255, 255, bell);
+      }
+    } else if (mood == MOOD_ATTENTION) {
+      drawZhiSteamCurl(cx - 5.0f, lidTopY - 5.0f, 30.0f * cupScale, t * 3.6f, 255, 192, 188, 0.68f * cupAlpha);
+      int dx = (int)(cx + topW * 0.54f);
+      int dy = (int)(lidTopY - 8.0f);
+      float bc = fmodf(t, 1.65f) / 1.65f;
+      float pb = (bc < 0.22f) ? sinf((bc / 0.22f) * 3.14159f) * 0.18f
+               : (bc >= 0.28f && bc < 0.48f ? sinf(((bc - 0.28f) / 0.20f) * 3.14159f) * 0.11f : 0.0f);
+      int rDot = (int)(10.5f * cupScale * (1.0f + pb));
+      int rRing = (int)(rDot * (1.0f + bc * 2.0f));
+      float rAlpha = powf(max(0.0f, 1.0f - bc), 1.85f) * 0.58f * cupAlpha;
+      if (rAlpha > 0.05f) {
+        canvas_.drawCircle(dx, dy, rRing, rgb565((uint8_t)(255 * rAlpha), (uint8_t)(86 * rAlpha), (uint8_t)(92 * rAlpha)));
+      }
+      canvas_.fillCircle(dx, dy, (int)(rDot * 1.55f), rgb565((uint8_t)(85 * cupAlpha), (uint8_t)(22 * cupAlpha), (uint8_t)(26 * cupAlpha)));
+      canvas_.fillCircle(dx, dy, rDot, rgb565((uint8_t)(255 * cupAlpha), (uint8_t)(76 * cupAlpha), (uint8_t)(84 * cupAlpha)));
+    } else if (mood == MOOD_DONE) {
+      drawZhiSteamCurl(cx - 10.0f, lidTopY - 5.0f, 26.0f * cupScale, t * 2.1f, 255, 255, 255, 0.62f * cupAlpha);
+      drawZhiSteamCurl(cx + 10.0f, lidTopY - 5.0f, 26.0f * cupScale, t * 2.1f + 1.3f, 255, 255, 255, 0.62f * cupAlpha);
+      int r1 = (int)((7.0f + 2.5f * sinf(t * 4.0f)) * cupScale);
+      int r2 = (int)((6.5f + 2.5f * sinf(t * 4.0f + 1.4f)) * cupScale);
+      drawZhiMiniStar((int)(cx - 38 * cupScale), (int)(lidTopY - 12), r1, rgb565((uint8_t)(255 * cupAlpha), (uint8_t)(224 * cupAlpha), (uint8_t)(122 * cupAlpha)));
+      drawZhiMiniStar((int)(cx + 40 * cupScale), (int)(lidTopY - 18), r2, rgb565((uint8_t)(82 * cupAlpha), (uint8_t)(232 * cupAlpha), (uint8_t)(164 * cupAlpha)));
+    }
+  }
+
+  void drawZhiIsleSilverCoffeeStage(const SkinSprites& sprites, MoodId mood, float t,
+                                    float pokeAge, float moodCameoAge, float doneAge) {
+    // Evaluate in-place Easter Egg cameo (1..7 = coffeeSip, thinking, pourOver, coding, music, stretch, nap)
+    float cameoAlpha = 0.0f;
+    float cameoEntry = 0.0f;
+    float cameoExit = 0.0f;
+    float cameoProg = 0.0f;
+    uint8_t cameoSlot = 1; // 1..7
+
+    auto tryWindow = [&](float age, float dur, float fadeIn, float fadeOut, uint8_t slot) -> bool {
+      if (!(age >= 0.0f && age < dur)) return false;
+      float entry = min(1.0f, age / max(0.01f, fadeIn));
+      float exit = (age > dur - fadeOut) ? min(1.0f, max(0.0f, (age - (dur - fadeOut)) / max(0.01f, fadeOut))) : 0.0f;
+      float a = (age < fadeIn) ? zhiSmooth(entry) : (exit > 0.0f ? 1.0f - zhiSmooth(exit) : 1.0f);
+      if (a <= 0.01f) return false;
+      cameoAlpha = a; cameoEntry = entry; cameoExit = exit;
+      cameoProg = constrain(age / dur, 0.0f, 0.999f);
+      cameoSlot = slot;
+      return true;
+    };
+
+    bool active = tryWindow(pokeAge, 4.2f, 0.30f, 0.46f, (zhiPokeSlot_ >= 1 && zhiPokeSlot_ <= 7) ? zhiPokeSlot_ : 1);
+    if (!active) {
+      uint8_t mSlot = (mood == MOOD_ATTENTION) ? 2 : (mood == MOOD_DONE ? 1 : (mood == MOOD_WORKING ? 3 : 7));
+      active = tryWindow(moodCameoAge, 3.8f, 0.32f, 0.48f, mSlot);
+    }
+    if (!active) {
+      const float cycle = 36.0f;
+      const float win = 5.5f;
+      float c = fmodf(t, cycle);
+      if (c >= cycle - win) {
+        int ci = ((int)(t / cycle)) & 0x7FFF;
+        uint8_t autoSlot = 1;
+        if (mood == MOOD_ATTENTION) autoSlot = 2;
+        else if (mood == MOOD_WORKING) { static const uint8_t w[3] = {3, 4, 2}; autoSlot = w[ci % 3]; }
+        else if (mood == MOOD_IDLE)    { static const uint8_t id[4] = {7, 5, 6, 1}; autoSlot = id[ci % 4]; }
+        else                           { static const uint8_t dn[3] = {1, 6, 5}; autoSlot = dn[ci % 3]; }
+        active = tryWindow(c - (cycle - win), win, 0.38f, 0.48f, autoSlot);
+      }
+    }
+
+    // 1. Default Pure-White Specialty Take-Away Coffee Cup (retreats gently during cameo)
+    float cupAlpha = max(0.0f, 1.0f - cameoAlpha * 1.25f);
+    if (cupAlpha > 0.03f) {
+      drawZhiArtisanCoffeeCup(mood, t, doneAge, 1.0f - cameoAlpha * 0.18f, cupAlpha);
+    }
+
+    // 2. In-Box 7-Action Hand-Drawn Cameo Character (strictly centered, never runs off!)
+    if (cameoAlpha > 0.03f) {
+      const DecodedSprite* seq = sprites.dance;
+      switch (cameoSlot) {
+        case 1: seq = sprites.dance;   break;
+        case 2: seq = sprites.think;   break;
+        case 3: seq = sprites.pour;    break;
+        case 4: seq = sprites.code;    break;
+        case 5: seq = sprites.music;   break;
+        case 6: seq = sprites.stretch; break;
+        default: seq = sprites.nap;    break;
+      }
+      int fIdx = (cameoProg < 0.24f) ? 0 : (cameoProg < 0.50f) ? 1 : (cameoProg < 0.76f) ? 2 : 3;
+      const DecodedSprite* sp = seq[fIdx].valid() ? &seq[fIdx] : &sprites.done;
+
+      float popScale = zhiSpringScale(cameoEntry) * (1.0f - 0.14f * zhiSmooth(cameoExit));
+      float breathe = sinf(t * 3.0f) * 0.02f;
+      float liftY = (fIdx == 2 ? -6.0f : -2.0f) + (1.0f - zhiSmooth(cameoEntry)) * 12.0f + zhiSmooth(cameoExit) * 10.0f;
+
+      canvas_.fillEllipse(120, 245, (int)(44 * popScale), 7, rgb565(12, 14, 22));
+      if (sp && sp->valid()) {
+        blitSpriteA8Scaled(*sp, 120.0f, 247.0f + liftY,
+                           popScale * (1.0f - breathe), popScale * (1.0f + breathe),
+                           false, (uint8_t)(cameoAlpha * 255.0f));
       }
     }
   }
@@ -813,16 +1131,17 @@ private:
     // Row 1 (borderless): Left glowing status orb + crisp Chinese status; Right crisp StandBy clock
     uint8_t dr = 165, dg = 175, db = 195;
     LabelId moodLbl = LBL_MOOD_OFFLINE;
-    if (macLinked || isLocalDemo) {
+    if (macLinked || isLocalDemo || st.skin == SKIN_SILVER_COFFEE) {
+      bool isSc = (st.skin == SKIN_SILVER_COFFEE);
       switch (mood) {
         case MOOD_IDLE:
-          dr = 175; dg = 188; db = 215; moodLbl = LBL_MOOD_IDLE; break;
+          dr = 175; dg = 188; db = 215; moodLbl = isSc ? LBL_SC_MOOD_IDLE : LBL_MOOD_IDLE; break;
         case MOOD_WORKING:
-          dr = 252; dg = 196; db = 64;  moodLbl = LBL_MOOD_WORKING; break;
+          dr = 252; dg = 196; db = 64;  moodLbl = isSc ? LBL_SC_MOOD_WORKING : LBL_MOOD_WORKING; break;
         case MOOD_DONE:
-          dr = 56;  dg = 232; db = 150; moodLbl = LBL_MOOD_DONE; break;
+          dr = 56;  dg = 232; db = 150; moodLbl = isSc ? LBL_SC_MOOD_DONE : LBL_MOOD_DONE; break;
         case MOOD_ATTENTION:
-          dr = 255; dg = 74;  db = 82;  moodLbl = LBL_MOOD_ATTENTION; break;
+          dr = 255; dg = 74;  db = 82;  moodLbl = isSc ? LBL_SC_MOOD_ATTENTION : LBL_MOOD_ATTENTION; break;
         default: break;
       }
     }

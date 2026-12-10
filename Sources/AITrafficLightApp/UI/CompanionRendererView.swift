@@ -11,6 +11,12 @@ enum DuoduoActionKey: String {
 struct MascotActionSprites {
     let run: [NSImage]
     let dance: [NSImage]
+    let think: [NSImage]
+    let pour: [NSImage]
+    let code: [NSImage]
+    let nap: [NSImage]
+    let music: [NSImage]
+    let stretch: [NSImage]
 }
 
 enum CompanionSpriteStore {
@@ -135,7 +141,23 @@ enum CompanionSpriteStore {
     private static func loadActionSet(prefix: String) -> MascotActionSprites {
         let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
         let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }
-        return MascotActionSprites(run: run, dance: dance)
+        let hasExtended = (prefix == "sc")
+        let think = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_think_\($0)") } : []
+        let pour = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_pour_\($0)") } : []
+        let code = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_code_\($0)") } : []
+        let nap = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_nap_\($0)") } : []
+        let music = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_music_\($0)") } : []
+        let stretch = hasExtended ? (1...4).compactMap { loadImage(named: "\(prefix)_stretch_\($0)") } : []
+        return MascotActionSprites(
+            run: run,
+            dance: dance,
+            think: think,
+            pour: pour,
+            code: code,
+            nap: nap,
+            music: music,
+            stretch: stretch
+        )
     }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
@@ -186,52 +208,90 @@ struct CompanionRendererView: View {
     var isCompactStage: Bool = false
     var allowExcursionHandoff: Bool = false
     var pokeNonce: Int = 0
+    var sharedLastPokeTime: TimeInterval? = nil
+    var sharedLastMoodCameoTime: TimeInterval? = nil
+    var sharedLastDoneEnteredTime: TimeInterval? = nil
     var isPaused: Bool = false
     var timelineInterval: TimeInterval? = nil
     var useCustomTimelineInterval: Bool = false
     var staticTime: Double? = nil
 
-    @State private var lastPokeTime: TimeInterval = 0
+    @State private var lastPokeTime: TimeInterval = -100
+    @State private var localLastMoodCameoTime: TimeInterval = -100
+    @State private var localLastDoneEnteredTime: TimeInterval = -100
     @State private var lastBoxArrivalTime: TimeInterval = -100
     @State private var wasUrgentRecall: Bool = false
+
+    private static let zhiPokeCameoDuration: Double = 4.2
+    private static let zhiMoodCameoDuration: Double = 3.8
+    private static let zhiAutoCameoCycle: Double = 48.0
+    private static let zhiAutoCameoWindow: Double = 5.5
 
     var body: some View {
         let effectiveWidth = stageWidth ?? size
         Group {
             if let staticTime {
-                canvasView(time: staticTime, pokeAge: 99, arrivalAge: 99)
+                canvasView(time: staticTime, pokeAge: 99, moodCameoAge: 99, doneAge: mood == .done ? 0.52 : 99, arrivalAge: 99)
             } else {
-                // Adaptive VSync lock: 120Hz ProMotion on AC active, 60Hz on battery/Low Power/idle,
-                // 1:1 60Hz on MacBook Air, and 120Hz cap on 240Hz+ external displays.
+                // Adaptive VSync lock: 120Hz ProMotion on AC active, 60Hz on battery/Low Power, 30Hz calm idle
                 let resolvedInterval = useCustomTimelineInterval
                     ? timelineInterval
-                    : (mood == .idle ? 0.0155 : nil)
+                    : (mood == .idle ? 0.033 : nil)
                 TimelineView(.animation(minimumInterval: resolvedInterval, paused: isPaused)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
-                    let pokeAge = now - lastPokeTime
+                    let pokeOrigin = sharedLastPokeTime ?? lastPokeTime
+                    let moodOrigin = sharedLastMoodCameoTime ?? localLastMoodCameoTime
+                    let doneOrigin = sharedLastDoneEnteredTime ?? localLastDoneEnteredTime
+                    let pokeAge = now - pokeOrigin
+                    let moodCameoAge = now - moodOrigin
+                    let doneAge = now - doneOrigin
                     let arrivalAge = now - lastBoxArrivalTime
-                    canvasView(time: now, pokeAge: pokeAge, arrivalAge: arrivalAge)
+                    canvasView(time: now, pokeAge: pokeAge, moodCameoAge: moodCameoAge, doneAge: doneAge, arrivalAge: arrivalAge)
                 }
             }
         }
         .frame(width: effectiveWidth, height: size)
         .onChange(of: pokeNonce) { _, _ in
-            lastPokeTime = Date().timeIntervalSinceReferenceDate
+            if sharedLastPokeTime == nil {
+                lastPokeTime = Date().timeIntervalSinceReferenceDate
+            }
         }
         .onChange(of: mood) { oldMood, newMood in
+            let now = Date().timeIntervalSinceReferenceDate
+            if oldMood != newMood {
+                if sharedLastMoodCameoTime == nil && isCompactStage && (newMood == .attention || newMood == .done) {
+                    localLastMoodCameoTime = now
+                }
+                if sharedLastDoneEnteredTime == nil && newMood == .done {
+                    localLastDoneEnteredTime = now
+                }
+            }
             // Smooth elastic pop-in + ripple splash whenever recalled urgently to box on Attention
             // or returning home from a Working excursion!
-            if allowExcursionHandoff && (newMood == .attention || (oldMood == .working && newMood != .working)) {
+            if allowExcursionHandoff && theme != .silverCoffee && (newMood == .attention || (oldMood == .working && newMood != .working)) {
                 wasUrgentRecall = (newMood == .attention)
-                lastBoxArrivalTime = Date().timeIntervalSinceReferenceDate
+                lastBoxArrivalTime = now
             }
         }
     }
 
-    private func canvasView(time: Double, pokeAge: Double, arrivalAge: Double) -> some View {
+    private func canvasView(time: Double, pokeAge: Double, moodCameoAge: Double, doneAge: Double, arrivalAge: Double) -> some View {
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, canvasSize in
             let s = min(canvasSize.width, canvasSize.height)
             let w = canvasSize.width
+            if theme == .silverCoffee {
+                drawZhiIsleSilverCoffeeStage(
+                    ctx: &ctx,
+                    w: w,
+                    s: s,
+                    time: time,
+                    pokeAge: pokeAge,
+                    moodCameoAge: moodCameoAge,
+                    doneAge: doneAge
+                )
+                return
+            }
+
             let patrolSpan = max(0, (w - s) * 0.44)
             let pokeBoost = (pokeAge >= 0 && pokeAge < 0.95) ? (1.0 - pokeAge / 0.95) : 0.0
 
@@ -2130,164 +2190,812 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 6. 银咖君 (Hand-Drawn Chibi Silver-Frosted Coffee Developer)
+    // MARK: - 6. 银咖君 (1:1 Port of 智屿 ZhiIsle Minimalist Coffee Cup + 7-Action In-Box Easter Egg)
 
-    private func drawSilverCoffee(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        guard let baseSprite = CompanionSpriteStore.scSprites[mood] ?? CompanionSpriteStore.scSprites[.done] else { return }
-        let pick = selectFullBodyMascotFrame(
-            base: baseSprite,
-            actions: CompanionSpriteStore.scActions,
-            mood: mood,
-            t: t,
-            poke: poke
+    private enum ZhiCameoAction {
+        case moodPose
+        case coffeeSip
+        case thinking
+        case pourOver
+        case coding
+        case napStartle
+        case musicVibe
+        case stretchRefresh
+    }
+
+    private struct ZhiCameoState {
+        let alpha: Double
+        let entryProgress: Double
+        let exitProgress: Double
+        let localProgress: Double
+        let isClickSummoned: Bool
+        let action: ZhiCameoAction
+    }
+
+    private static func zhiSmoothstep(_ t: Double) -> Double {
+        let x = min(1, max(0, t))
+        return x * x * (3.0 - 2.0 * x)
+    }
+
+    private static func zhiSpringEntryScale(_ progress: Double) -> CGFloat {
+        let p = min(1, max(0, progress))
+        if p >= 1 { return 1.0 }
+        let damped = 1.0 - exp(-6.8 * p) * cos(p * 8.4)
+        return CGFloat(0.74 + 0.26 * damped)
+    }
+
+    private func evaluateZhiCameo(time: Double, pokeAge: Double, moodCameoAge: Double) -> ZhiCameoState {
+        func buildState(
+            age: Double,
+            duration: Double,
+            fadeIn: Double,
+            fadeOut: Double,
+            isClick: Bool,
+            action: ZhiCameoAction
+        ) -> ZhiCameoState? {
+            guard age >= 0 && age < duration else { return nil }
+            let entry = min(1.0, age / max(0.01, fadeIn))
+            let exit = age > (duration - fadeOut)
+                ? min(1.0, max(0.0, (age - (duration - fadeOut)) / max(0.01, fadeOut)))
+                : 0.0
+            let alpha: Double
+            if age < fadeIn {
+                alpha = Self.zhiSmoothstep(entry)
+            } else if exit > 0 {
+                alpha = 1.0 - Self.zhiSmoothstep(exit)
+            } else {
+                alpha = 1.0
+            }
+            guard alpha > 0.008 else { return nil }
+            return ZhiCameoState(
+                alpha: alpha,
+                entryProgress: entry,
+                exitProgress: exit,
+                localProgress: min(1, max(0, age / duration)),
+                isClickSummoned: isClick,
+                action: action
+            )
+        }
+
+        // 1. Click-to-summon Easter Egg cycles cleanly through all 7 animated 4-frame stories
+        let clickSlot = pokeNonce <= 1 ? 1 : (((pokeNonce - 1) % 7) + 1)
+        let clickAction: ZhiCameoAction = switch clickSlot {
+        case 1: .coffeeSip
+        case 2: .thinking
+        case 3: .pourOver
+        case 4: .coding
+        case 5: .musicVibe
+        case 6: .stretchRefresh
+        default: .napStartle
+        }
+        if let pokeState = buildState(
+            age: pokeAge,
+            duration: Self.zhiPokeCameoDuration,
+            fadeIn: 0.30,
+            fadeOut: 0.46,
+            isClick: true,
+            action: clickAction
+        ) {
+            return pokeState
+        }
+
+        // 2. Status-change brief greeting cameo in compact notch bar
+        if isCompactStage {
+            let moodGreetingAction: ZhiCameoAction = switch mood {
+            case .attention: .thinking
+            case .done: .coffeeSip
+            case .working: .pourOver
+            case .idle: .napStartle
+            }
+            if let moodState = buildState(
+                age: moodCameoAge,
+                duration: Self.zhiMoodCameoDuration,
+                fadeIn: 0.32,
+                fadeOut: 0.48,
+                isClick: false,
+                action: moodGreetingAction
+            ) {
+                return moodState
+            }
+
+            // 3. Occasional automatic cameo inside the left notch wing (every 48s for 5.5s)
+            let cycle = Self.zhiAutoCameoCycle
+            let win = Self.zhiAutoCameoWindow
+            let mod = time.truncatingRemainder(dividingBy: cycle)
+            let c = mod < 0 ? mod + cycle : mod
+            let start = cycle - win
+            if c >= start {
+                let age = c - start
+                let cycleIdx = abs(Int(floor(time / cycle)))
+                let autoAction: ZhiCameoAction = switch mood {
+                case .attention:
+                    .thinking
+                case .working:
+                    switch cycleIdx % 3 {
+                    case 0: .pourOver
+                    case 1: .coding
+                    default: .thinking
+                    }
+                case .idle:
+                    switch cycleIdx % 4 {
+                    case 0: .napStartle
+                    case 1: .musicVibe
+                    case 2: .stretchRefresh
+                    default: .coffeeSip
+                    }
+                case .done:
+                    switch cycleIdx % 4 {
+                    case 0: .coffeeSip
+                    case 1: .stretchRefresh
+                    case 2: .musicVibe
+                    default: .moodPose
+                    }
+                }
+                if let autoState = buildState(
+                    age: age,
+                    duration: win,
+                    fadeIn: 0.38,
+                    fadeOut: 0.48,
+                    isClick: false,
+                    action: autoAction
+                ) {
+                    return autoState
+                }
+            }
+        }
+
+        return ZhiCameoState(
+            alpha: 0,
+            entryProgress: 0,
+            exitProgress: 0,
+            localProgress: 0,
+            isClickSummoned: false,
+            action: .moodPose
         )
-        let m = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
-        let cx = w * 0.5 + m.offsetX
-        let cy = s * 0.54 + m.offsetY
+    }
 
-        let roastAmber = Color(red: 0.88, green: 0.65, blue: 0.44)
-        let silverFrost = Color(red: 0.80, green: 0.86, blue: 0.95)
-        let bulbGold = Color(red: 1.0, green: 0.88, blue: 0.46)
-        let coralAlert = Color(red: 1.0, green: 0.34, blue: 0.40)
+    private func drawZhiIsleSilverCoffeeStage(
+        ctx: inout GraphicsContext,
+        w: CGFloat,
+        s: CGFloat,
+        time: Double,
+        pokeAge: Double,
+        moodCameoAge: Double,
+        doneAge: Double
+    ) {
+        let u = s / 36.0
+        let cameo = evaluateZhiCameo(time: time, pokeAge: pokeAge, moodCameoAge: moodCameoAge)
+
+        // 1. Default 4-State Specialty White Take-Away Coffee Cup
+        let coffeeAlpha = max(0, 1.0 - cameo.alpha * 1.25)
+        if coffeeAlpha > 0.01 {
+            ctx.drawLayer { coffeeCtx in
+                coffeeCtx.opacity = coffeeAlpha
+                let retreat = CGFloat(cameo.alpha)
+                let scaleDown = 1.0 - retreat * 0.20
+                let dropY = retreat * 2.4 * u
+                coffeeCtx.translateBy(x: w * 0.5, y: s * 0.54 + dropY)
+                coffeeCtx.scaleBy(x: scaleDown, y: scaleDown)
+                coffeeCtx.translateBy(x: -w * 0.5, y: -s * 0.54)
+                drawZhiArtisanCoffeeCup(
+                    ctx: &coffeeCtx,
+                    cx: w * 0.5,
+                    cy: s * 0.55,
+                    s: s,
+                    t: time,
+                    mood: mood,
+                    doneAge: doneAge
+                )
+            }
+        }
+
+        // 2. Click-Summoned / Mood-Change / Periodic In-Box SilverCoffee Easter Egg
+        if cameo.alpha > 0.01 {
+            if cameo.entryProgress > 0.02 && cameo.entryProgress < 0.98 {
+                let haloEnv = sin(cameo.entryProgress * .pi)
+                let haloR = s * CGFloat(0.32 + 0.18 * cameo.entryProgress)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: w * 0.5 - haloR, y: s * 0.52 - haloR, width: haloR * 2, height: haloR * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            Color(red: 0.95, green: 0.78, blue: 0.56).opacity(0.22 * haloEnv),
+                            .clear
+                        ]),
+                        center: CGPoint(x: w * 0.5, y: s * 0.52),
+                        startRadius: s * 0.04,
+                        endRadius: haloR
+                    )
+                )
+            }
+
+            let hopPop: CGFloat = cameo.isClickSummoned && pokeAge >= 0 && pokeAge < 0.58
+                ? CGFloat(sin((pokeAge / 0.58) * .pi)) * 0.075
+                : 0
+            let entryScale = Self.zhiSpringEntryScale(cameo.entryProgress)
+            let exitScale = CGFloat(1.0 - 0.16 * Self.zhiSmoothstep(cameo.exitProgress))
+            let combinedScale = entryScale * exitScale
+            let entryRiseY = CGFloat((1.0 - Self.zhiSmoothstep(cameo.entryProgress)) * 3.0) * u
+            let exitDropY = CGFloat(Self.zhiSmoothstep(cameo.exitProgress) * 2.2) * u
+
+            ctx.drawLayer { petCtx in
+                petCtx.opacity = cameo.alpha
+                petCtx.translateBy(x: w * 0.5, y: s * 0.54 + entryRiseY + exitDropY)
+                petCtx.scaleBy(x: combinedScale, y: combinedScale)
+                petCtx.translateBy(x: -w * 0.5, y: -s * 0.54)
+                drawZhiCameoCharacter(
+                    ctx: &petCtx,
+                    w: w,
+                    s: s,
+                    t: time,
+                    mood: mood,
+                    cameo: cameo,
+                    pokeHop: hopPop
+                )
+            }
+        }
+    }
+
+    private func drawZhiArtisanCoffeeCup(
+        ctx: inout GraphicsContext,
+        cx: CGFloat,
+        cy: CGFloat,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        doneAge: Double
+    ) {
+        let u = s / 36.0
+        var rattleRad: Double = 0
+        var rattleX: CGFloat = 0
+        var bobY: CGFloat = 0
+        switch mood {
+        case .idle:
+            bobY = 0
+        case .working:
+            bobY = CGFloat(sin(t * 2.1)) * 0.45 * u
+        case .attention:
+            let c = t.truncatingRemainder(dividingBy: 2.4)
+            let pos = c < 0 ? c + 2.4 : c
+            if pos < 0.36 {
+                let env = sin((pos / 0.36) * .pi)
+                rattleRad = sin(pos * 42.0) * 0.055 * env
+                rattleX = CGFloat(sin(pos * 42.0) * env) * 0.8 * u
+            }
+        case .done:
+            bobY = CGFloat(sin(t * 2.3)) * 0.55 * u
+        }
+
+        let idleBreath = 0.045 + 0.025 * (0.5 + 0.5 * sin(t * 0.78))
+        let glowColor: Color = switch mood {
+        case .idle: Color.white.opacity(idleBreath)
+        case .working: Color(red: 1.0, green: 0.88, blue: 0.66).opacity(0.16)
+        case .attention: Color(red: 1.0, green: 0.38, blue: 0.40).opacity(0.22)
+        case .done: Color(red: 0.30, green: 0.88, blue: 0.62).opacity(0.19)
+        }
+        let glowR = s * 0.45
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.86, width: glowR * 2, height: glowR * 1.72)),
+            with: .radialGradient(
+                Gradient(colors: [glowColor, .clear]),
+                center: CGPoint(x: cx, y: cy),
+                startRadius: s * 0.04,
+                endRadius: glowR
+            )
+        )
+
+        let cupCenter = CGPoint(x: cx + rattleX, y: cy + 2.5 * u + bobY)
+        let topW: CGFloat = 14.4 * u
+        let botW: CGFloat = 10.2 * u
+        let bodyH: CGFloat = 13.8 * u
+        let rimY = cupCenter.y - bodyH * 0.5
+        let baseY = cupCenter.y + bodyH * 0.5
+        let lidTopY = rimY - 1.1 * u
+
+        var groundLine = Path()
+        groundLine.move(to: CGPoint(x: cx - 7.8 * u, y: baseY + 1.6 * u))
+        groundLine.addLine(to: CGPoint(x: cx + 7.8 * u, y: baseY + 1.6 * u))
+        ctx.stroke(
+            groundLine,
+            with: .color(Color.white.opacity(mood == .idle ? 0.17 : 0.32)),
+            style: StrokeStyle(lineWidth: max(0.8, 1.08 * u), lineCap: .round)
+        )
+
+        ctx.drawLayer { cupCtx in
+            cupCtx.translateBy(x: cupCenter.x, y: baseY)
+            cupCtx.rotate(by: .radians(rattleRad))
+            cupCtx.translateBy(x: -cupCenter.x, y: -baseY)
+
+            var body = Path()
+            body.move(to: CGPoint(x: cupCenter.x - topW * 0.5, y: rimY + 2.4 * u))
+            body.addLine(to: CGPoint(x: cupCenter.x + topW * 0.5, y: rimY + 2.4 * u))
+            body.addLine(to: CGPoint(x: cupCenter.x + botW * 0.5, y: baseY))
+            body.addLine(to: CGPoint(x: cupCenter.x - botW * 0.5, y: baseY))
+            body.closeSubpath()
+
+            let idleDim = 0.58 + 0.06 * (0.5 + 0.5 * sin(t * 0.78))
+            let paperLeft: Color = (mood == .idle)
+                ? Color(white: 0.74).opacity(idleDim)
+                : Color(red: 0.99, green: 0.99, blue: 0.98)
+            let paperRight: Color = (mood == .idle)
+                ? Color(white: 0.56).opacity(idleDim)
+                : Color(red: 0.87, green: 0.87, blue: 0.86)
+            cupCtx.fill(
+                body,
+                with: .linearGradient(
+                    Gradient(colors: [paperLeft, paperRight]),
+                    startPoint: CGPoint(x: cupCenter.x - topW * 0.5, y: rimY),
+                    endPoint: CGPoint(x: cupCenter.x + topW * 0.5, y: baseY)
+                )
+            )
+
+            cupCtx.drawLayer { innerCtx in
+                innerCtx.clip(to: body)
+                let paperSheen = CGRect(x: cupCenter.x - topW * 0.36, y: rimY + 2.4 * u, width: 2.1 * u, height: bodyH)
+                innerCtx.fill(Path(paperSheen), with: .color(Color.white.opacity(mood == .idle ? 0.10 : 0.38)))
+
+                let sy0 = rimY + 5.6 * u
+                let sy1 = baseY - 2.6 * u
+                let sleeveRect = CGRect(x: cupCenter.x - topW * 0.6, y: sy0, width: topW * 1.2, height: sy1 - sy0)
+                let sleeveColors: [Color] = switch mood {
+                case .idle:
+                    [Color(white: 0.27).opacity(0.66), Color(white: 0.19).opacity(0.68)]
+                case .working:
+                    [Color(red: 0.33, green: 0.28, blue: 0.24).opacity(0.95), Color(red: 0.22, green: 0.19, blue: 0.16).opacity(0.96)]
+                case .attention:
+                    [Color(red: 0.37, green: 0.23, blue: 0.25).opacity(0.95), Color(red: 0.25, green: 0.16, blue: 0.18).opacity(0.96)]
+                case .done:
+                    [Color(red: 0.36, green: 0.32, blue: 0.26).opacity(0.95), Color(red: 0.24, green: 0.22, blue: 0.18).opacity(0.96)]
+                }
+                innerCtx.fill(
+                    Path(sleeveRect),
+                    with: .linearGradient(
+                        Gradient(colors: sleeveColors),
+                        startPoint: CGPoint(x: cupCenter.x - topW * 0.5, y: sy0),
+                        endPoint: CGPoint(x: cupCenter.x + topW * 0.5, y: sy1)
+                    )
+                )
+
+                var sleeveRim = Path()
+                sleeveRim.move(to: CGPoint(x: cupCenter.x - topW * 0.55, y: sy0 + 0.3 * u))
+                sleeveRim.addLine(to: CGPoint(x: cupCenter.x + topW * 0.55, y: sy0 + 0.3 * u))
+                innerCtx.stroke(sleeveRim, with: .color(Color.white.opacity(mood == .idle ? 0.10 : 0.18)), style: StrokeStyle(lineWidth: max(0.5, 0.65 * u)))
+
+                let badgePulse: CGFloat = (mood == .working || mood == .attention)
+                    ? CGFloat(1.0 + 0.09 * sin(t * (mood == .attention ? 5.0 : 3.0)))
+                    : 1.0
+                let badgeR = 1.48 * u * badgePulse
+                let badgeY = (sy0 + sy1) * 0.5
+                let badgeColor: Color = switch mood {
+                case .idle: Color.white.opacity(0.28)
+                case .working: Color(red: 0.98, green: 0.78, blue: 0.44).opacity(0.96)
+                case .attention: Color(red: 1.0, green: 0.42, blue: 0.44).opacity(0.98)
+                case .done: Color(red: 0.32, green: 0.92, blue: 0.64).opacity(0.96)
+                }
+                if mood != .idle {
+                    innerCtx.fill(
+                        Path(ellipseIn: CGRect(x: cupCenter.x - badgeR * 1.9, y: badgeY - badgeR * 1.9, width: badgeR * 3.8, height: badgeR * 3.8)),
+                        with: .color(badgeColor.opacity(0.24))
+                    )
+                }
+                innerCtx.fill(
+                    Path(ellipseIn: CGRect(x: cupCenter.x - badgeR, y: badgeY - badgeR, width: badgeR * 2, height: badgeR * 2)),
+                    with: .color(badgeColor)
+                )
+
+                if mood == .done {
+                    let shimmerCycle: Double = 8.5
+                    let periodicPhase = (t.truncatingRemainder(dividingBy: shimmerCycle) + shimmerCycle).truncatingRemainder(dividingBy: shimmerCycle)
+                    let shimmerProgress: Double?
+                    if doneAge >= 0 && doneAge < 1.15 {
+                        shimmerProgress = doneAge / 1.15
+                    } else if periodicPhase < 1.05 {
+                        shimmerProgress = periodicPhase / 1.05
+                    } else {
+                        shimmerProgress = nil
+                    }
+                    if let sp = shimmerProgress {
+                        let eased = Self.zhiSmoothstep(sp)
+                        let bandCenterX = (cupCenter.x - topW * 0.95) + CGFloat(eased) * (topW * 1.9)
+                        let bandW = topW * 0.38
+                        var sheen = Path()
+                        sheen.move(to: CGPoint(x: bandCenterX - bandW * 0.5 + 3.0 * u, y: rimY))
+                        sheen.addLine(to: CGPoint(x: bandCenterX + bandW * 0.5 + 3.0 * u, y: rimY))
+                        sheen.addLine(to: CGPoint(x: bandCenterX + bandW * 0.5 - 3.0 * u, y: baseY))
+                        sheen.addLine(to: CGPoint(x: bandCenterX - bandW * 0.5 - 3.0 * u, y: baseY))
+                        sheen.closeSubpath()
+                        let sheenAlpha = 0.38 * sin(sp * .pi)
+                        innerCtx.fill(
+                            sheen,
+                            with: .linearGradient(
+                                Gradient(colors: [
+                                    .clear,
+                                    Color(red: 1.0, green: 0.97, blue: 0.86).opacity(sheenAlpha),
+                                    .clear
+                                ]),
+                                startPoint: CGPoint(x: bandCenterX - bandW * 0.6, y: rimY),
+                                endPoint: CGPoint(x: bandCenterX + bandW * 0.6, y: baseY)
+                            )
+                        )
+                    }
+                }
+            }
+
+            let lidBaseA: Color = mood == .idle ? Color(white: 0.80).opacity(idleDim + 0.08) : Color.white
+            let lidBaseB: Color = mood == .idle ? Color(white: 0.66).opacity(idleDim + 0.04) : Color(white: 0.91)
+            let lidTopA: Color = mood == .idle ? Color(white: 0.84).opacity(idleDim + 0.05) : Color(white: 0.98)
+            let lidTopB: Color = mood == .idle ? Color(white: 0.70).opacity(idleDim) : Color(white: 0.90)
+
+            let lidBase = CGRect(
+                x: cupCenter.x - (topW * 0.5 + 1.2 * u),
+                y: rimY + 0.7 * u,
+                width: topW + 2.4 * u,
+                height: 2.1 * u
+            )
+            cupCtx.fill(
+                Path(roundedRect: lidBase, cornerRadius: 0.9 * u),
+                with: .linearGradient(
+                    Gradient(colors: [lidBaseA, lidBaseB]),
+                    startPoint: CGPoint(x: lidBase.minX, y: lidBase.minY),
+                    endPoint: CGPoint(x: lidBase.maxX, y: lidBase.maxY)
+                )
+            )
+
+            let lidTop = CGRect(
+                x: cupCenter.x - (topW * 0.5 - 0.4 * u),
+                y: lidTopY,
+                width: topW - 0.8 * u,
+                height: 2.0 * u
+            )
+            cupCtx.fill(
+                Path(roundedRect: lidTop, cornerRadius: 0.85 * u),
+                with: .linearGradient(
+                    Gradient(colors: [lidTopA, lidTopB]),
+                    startPoint: CGPoint(x: lidTop.minX, y: lidTop.minY),
+                    endPoint: CGPoint(x: lidTop.maxX, y: lidTop.maxY)
+                )
+            )
+
+            var seam = Path()
+            seam.move(to: CGPoint(x: cupCenter.x - topW * 0.5, y: rimY + 2.9 * u))
+            seam.addLine(to: CGPoint(x: cupCenter.x + topW * 0.5, y: rimY + 2.9 * u))
+            cupCtx.stroke(seam, with: .color(Color.black.opacity(mood == .idle ? 0.14 : 0.22)), style: StrokeStyle(lineWidth: max(0.55, 0.75 * u)))
+        }
 
         switch mood {
         case .idle:
-            // Warm cozy blanket cream-latte + frosted silver night aura
-            let breath = 0.22 + 0.07 * sin(t * 2.0)
-            let glowR = s * 0.50
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
-                with: .radialGradient(
-                    Gradient(colors: [roastAmber.opacity(breath), silverFrost.opacity(breath * 0.48), .clear]),
-                    center: CGPoint(x: cx, y: cy),
-                    startRadius: s * 0.04,
-                    endRadius: glowR
-                )
-            )
-
+            break
         case .working:
-            // Focused warm espresso + cool silver coding glow
-            let glowR = s * 0.52
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
-                with: .radialGradient(
-                    Gradient(colors: [roastAmber.opacity(0.32), silverFrost.opacity(0.20), .clear]),
-                    center: CGPoint(x: cx, y: cy),
-                    startRadius: s * 0.05,
-                    endRadius: glowR
+            for idx in 0..<3 {
+                let offset = CGFloat(idx - 1) * 3.6 * u
+                let phase = t * 2.4 + Double(idx) * 1.15
+                let rawRise = (t * 0.48 + Double(idx) * 0.333).truncatingRemainder(dividingBy: 1.0)
+                let rise = rawRise < 0 ? rawRise + 1.0 : rawRise
+                let sx = cupCenter.x + offset
+                let y0 = lidTopY - 1.2 * u - CGFloat(rise) * 2.2 * u
+                let curlH = (5.8 + CGFloat(idx == 1 ? 1.7 : 0)) * u * CGFloat(0.78 + 0.22 * sin(rise * .pi))
+                let y1 = y0 - curlH
+                var steam = Path()
+                steam.move(to: CGPoint(x: sx, y: y0))
+                steam.addCurve(
+                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.25 * u, y: y1),
+                    control1: CGPoint(x: sx - 1.45 * u, y: y0 - curlH * 0.36),
+                    control2: CGPoint(x: sx + 1.45 * u, y: y0 - curlH * 0.72)
                 )
-            )
-            let focusR = s * (0.34 + CGFloat(sin(t * 4.8)) * 0.03)
-            ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - focusR, y: cy - focusR * 0.88, width: focusR * 2, height: focusR * 1.76)),
-                with: .color(silverFrost.opacity(0.30)),
-                lineWidth: max(0.85, s * 0.024)
-            )
-
+                let bell = pow(sin(rise * .pi), 1.35)
+                let alpha = bell * (0.52 + 0.28 * (0.5 + 0.5 * sin(phase)))
+                if alpha > 0.015 {
+                    ctx.stroke(
+                        steam,
+                        with: .color(Color.white.opacity(alpha)),
+                        style: StrokeStyle(lineWidth: max(0.85, 1.18 * u), lineCap: .round)
+                    )
+                }
+            }
         case .attention:
-            // Dual coral + lightbulb-gold thinking radar rings
-            let glowR = s * 0.52
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
-                with: .radialGradient(
-                    Gradient(colors: [coralAlert.opacity(0.32), bulbGold.opacity(0.24), .clear]),
-                    center: CGPoint(x: cx, y: cy),
-                    startRadius: s * 0.05,
-                    endRadius: glowR
-                )
-            )
-            let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0))
-            let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0))
-            let r1 = s * (0.26 + rp1 * 0.30)
-            let r2 = s * (0.26 + rp2 * 0.30)
-            ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
-                with: .color(coralAlert.opacity(Double(1.0 - rp1) * 0.78)),
-                lineWidth: max(1.0, s * 0.032)
+            let phase = t * 3.6
+            var wisp = Path()
+            let sx = cupCenter.x - 1.2 * u
+            wisp.move(to: CGPoint(x: sx, y: lidTopY - 1.4 * u))
+            wisp.addCurve(
+                to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.15 * u, y: lidTopY - 7.6 * u),
+                control1: CGPoint(x: sx - 1.35 * u, y: lidTopY - 3.6 * u),
+                control2: CGPoint(x: sx + 1.35 * u, y: lidTopY - 5.6 * u)
             )
             ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
-                with: .color(bulbGold.opacity(Double(1.0 - rp2) * 0.68)),
-                lineWidth: max(0.9, s * 0.026)
+                wisp,
+                with: .color(Color(red: 1.0, green: 0.76, blue: 0.74).opacity(0.64)),
+                style: StrokeStyle(lineWidth: max(0.85, 1.18 * u), lineCap: .round)
             )
 
-        case .done:
-            // Rotating caramel-latte & silver-frost celebration halo!
-            let glowR = s * 0.54
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
-                with: .radialGradient(
-                    Gradient(colors: [roastAmber.opacity(0.30), bulbGold.opacity(0.24), .clear]),
-                    center: CGPoint(x: cx, y: cy),
-                    startRadius: s * 0.05,
-                    endRadius: glowR
+            let dotCenter = CGPoint(x: cupCenter.x + topW * 0.52, y: lidTopY - 2.2 * u)
+            let beatCycle = (t.truncatingRemainder(dividingBy: 1.65) + 1.65).truncatingRemainder(dividingBy: 1.65) / 1.65
+            let pulseBump: Double = beatCycle < 0.22
+                ? sin((beatCycle / 0.22) * .pi) * 0.16
+                : (beatCycle >= 0.28 && beatCycle < 0.48 ? sin(((beatCycle - 0.28) / 0.20) * .pi) * 0.10 : 0)
+            let dotR = 2.5 * u * CGFloat(1.0 + pulseBump)
+            let ringR = dotR * CGFloat(1.0 + beatCycle * 2.15)
+            let ringAlpha = pow(max(0, 1.0 - beatCycle), 1.85) * 0.46
+            if ringAlpha > 0.02 {
+                ctx.stroke(
+                    Path(ellipseIn: CGRect(x: dotCenter.x - ringR, y: dotCenter.y - ringR, width: ringR * 2, height: ringR * 2)),
+                    with: .color(Color(red: 1.0, green: 0.36, blue: 0.38).opacity(ringAlpha)),
+                    style: StrokeStyle(lineWidth: max(0.75, 0.98 * u))
                 )
+            }
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: dotCenter.x - dotR * 1.85, y: dotCenter.y - dotR * 1.85, width: dotR * 3.7, height: dotR * 3.7)),
+                with: .color(Color(red: 1.0, green: 0.34, blue: 0.36).opacity(0.24))
             )
-            let auroraR = s * 0.41
-            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
-            ctx.stroke(
-                Path(ellipseIn: auroraRect),
-                with: .conicGradient(
-                    Gradient(colors: [roastAmber, bulbGold, silverFrost, roastAmber]),
-                    center: CGPoint(x: cx, y: cy),
-                    angle: Angle(radians: t * 2.6)
-                ),
-                style: StrokeStyle(lineWidth: max(1.2, s * 0.042), lineCap: .round)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR, width: dotR * 2, height: dotR * 2)),
+                with: .color(Color(red: 1.0, green: 0.36, blue: 0.38))
             )
+        case .done:
+            for idx in 0..<2 {
+                let sx = cupCenter.x + CGFloat(idx == 0 ? -2.4 : 2.4) * u
+                let phase = t * 2.1 + Double(idx) * 1.3
+                var aroma = Path()
+                aroma.move(to: CGPoint(x: sx, y: lidTopY - 1.3 * u))
+                aroma.addCurve(
+                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.0 * u, y: lidTopY - 7.0 * u),
+                    control1: CGPoint(x: sx - 1.05 * u, y: lidTopY - 3.3 * u),
+                    control2: CGPoint(x: sx + 1.05 * u, y: lidTopY - 5.2 * u)
+                )
+                ctx.stroke(
+                    aroma,
+                    with: .color(Color.white.opacity(0.60)),
+                    style: StrokeStyle(lineWidth: max(0.85, 1.12 * u), lineCap: .round)
+                )
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cupCenter.x - 8.6 * u, y: lidTopY - 3.0 * u), radius: 2.5 * u, color: Color(red: 1.0, green: 0.88, blue: 0.52), t: t * 1.05)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cupCenter.x + 9.0 * u, y: lidTopY - 4.4 * u), radius: 2.3 * u, color: Color(red: 0.32, green: 0.90, blue: 0.64), t: t * 1.05 + 1.4)
+        }
+    }
+
+    private func drawZhiCameoCharacter(
+        ctx: inout GraphicsContext,
+        w: CGFloat,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        cameo: ZhiCameoState,
+        pokeHop: CGFloat
+    ) {
+        guard let baseSprite = CompanionSpriteStore.scSprites[mood] ?? CompanionSpriteStore.scSprites[.done] else { return }
+        let actions = CompanionSpriteStore.scActions
+
+        var sprite: NSImage = baseSprite
+        var nextSprite: NSImage? = nil
+        var blend: Double = 0
+        var offsetY: CGFloat = -pokeHop * s
+        var scaleX: CGFloat = 1.0
+        var scaleY: CGFloat = 1.0
+        var tiltRad: Double = 0
+
+        if cameo.action == .coffeeSip && actions.dance.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.dance
+            if p < 0.24 {
+                sprite = f[0]
+                if p > 0.18 { nextSprite = f[1]; blend = (p - 0.18) / 0.06 }
+                offsetY += CGFloat(sin(t * 2.2)) * s * 0.008
+                tiltRad = sin(t * 1.6) * 0.012
+            } else if p < 0.44 {
+                sprite = f[1]
+                if p > 0.38 { nextSprite = f[2]; blend = (p - 0.38) / 0.06 }
+                let lift = CGFloat(Self.zhiSmoothstep((p - 0.24) / 0.20))
+                offsetY -= lift * s * 0.010
+                tiltRad = -0.016 * Double(lift)
+            } else if p < 0.72 {
+                sprite = f[2]
+                if p > 0.65 { nextSprite = f[3]; blend = (p - 0.65) / 0.07 }
+                let sway = sin((p - 0.44) / 0.28 * .pi)
+                offsetY -= CGFloat(sway) * s * 0.012
+                scaleX = 1.0 + CGFloat(sway) * 0.012
+                scaleY = 1.0 - CGFloat(sway) * 0.010
+                tiltRad = -0.022 * sway
+            } else {
+                sprite = f[3]
+                let settle = sin(min(1.0, (p - 0.72) / 0.28) * .pi)
+                offsetY -= CGFloat(settle) * s * 0.012
+                tiltRad = 0.018 * settle
+            }
+        } else if cameo.action == .thinking && actions.think.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.think
+            if p < 0.26 {
+                sprite = f[0]
+                if p > 0.20 { nextSprite = f[1]; blend = (p - 0.20) / 0.06 }
+                offsetY += CGFloat(sin(t * 2.0)) * s * 0.007
+                tiltRad = -0.016 * sin(min(1.0, p / 0.26) * .pi)
+            } else if p < 0.50 {
+                sprite = f[1]
+                if p > 0.44 { nextSprite = f[2]; blend = (p - 0.44) / 0.06 }
+                let lift = sin(Self.zhiSmoothstep((p - 0.26) / 0.24) * .pi)
+                offsetY -= CGFloat(lift) * s * 0.012
+                tiltRad = 0.014 * lift
+            } else if p < 0.78 {
+                sprite = f[2]
+                if p > 0.71 { nextSprite = f[3]; blend = (p - 0.71) / 0.07 }
+                let pop = sin(min(1.0, ((p - 0.50) / 0.28) / 0.55) * .pi)
+                offsetY -= CGFloat(pop) * s * 0.022
+                scaleX = 1.0 - CGFloat(pop) * 0.014
+                scaleY = 1.0 + CGFloat(pop) * 0.022
+                tiltRad = -0.020 * pop
+            } else {
+                sprite = f[3]
+                let nod = sin(min(1.0, (p - 0.78) / 0.22) * .pi)
+                offsetY -= CGFloat(nod) * s * 0.010
+                tiltRad = 0.014 * nod
+            }
+        } else if cameo.action == .pourOver && actions.pour.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.pour
+            if p < 0.24 {
+                sprite = f[0]
+                if p > 0.18 { nextSprite = f[1]; blend = (p - 0.18) / 0.06 }
+                offsetY += CGFloat(sin(t * 2.1)) * s * 0.007
+            } else if p < 0.52 {
+                sprite = f[1]
+                if p > 0.45 { nextSprite = f[2]; blend = (p - 0.45) / 0.07 }
+                let sway = sin(t * 4.2)
+                offsetY -= CGFloat(abs(sway)) * s * 0.008
+                tiltRad = 0.014 * sway
+            } else if p < 0.78 {
+                sprite = f[2]
+                if p > 0.71 { nextSprite = f[3]; blend = (p - 0.71) / 0.07 }
+                let bloomP = sin((p - 0.52) / 0.26 * .pi)
+                offsetY -= CGFloat(bloomP) * s * 0.011
+                tiltRad = -0.015 * bloomP
+            } else {
+                sprite = f[3]
+                let pop = sin(min(1.0, (p - 0.78) / 0.22) * .pi)
+                offsetY -= CGFloat(pop) * s * 0.016
+                tiltRad = 0.016 * pop
+            }
+        } else if cameo.action == .coding && actions.code.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.code
+            if p < 0.22 {
+                sprite = f[0]
+                if p > 0.17 { nextSprite = f[1]; blend = (p - 0.17) / 0.05 }
+                offsetY += CGFloat(sin(t * 2.2)) * s * 0.006
+            } else if p < 0.50 {
+                sprite = f[1]
+                if p > 0.44 { nextSprite = f[2]; blend = (p - 0.44) / 0.06 }
+                offsetY -= CGFloat(abs(sin(t * 8.5))) * s * 0.009
+                tiltRad = sin(t * 3.8) * 0.010
+            } else if p < 0.76 {
+                sprite = f[2]
+                if p > 0.70 { nextSprite = f[3]; blend = (p - 0.70) / 0.06 }
+                offsetY -= CGFloat(abs(sin(t * 11.0))) * s * 0.011
+                tiltRad = 0.015 + sin(t * 5.0) * 0.010
+            } else {
+                sprite = f[3]
+                let hop = sin(min(1.0, ((p - 0.76) / 0.24) / 0.55) * .pi)
+                offsetY -= CGFloat(hop) * s * 0.018
+                scaleY = 1.0 + CGFloat(hop) * 0.016
+                tiltRad = -0.014 * hop
+            }
+        } else if cameo.action == .napStartle && actions.nap.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.nap
+            if p < 0.26 {
+                sprite = f[0]
+                if p > 0.20 { nextSprite = f[1]; blend = (p - 0.20) / 0.06 }
+                let yawn = sin(min(1.0, p / 0.26) * .pi)
+                scaleY = 1.0 + CGFloat(yawn) * 0.016
+                tiltRad = -0.015 * yawn
+            } else if p < 0.52 {
+                sprite = f[1]
+                if p > 0.46 { nextSprite = f[2]; blend = (p - 0.46) / 0.06 }
+                let droop = Self.zhiSmoothstep((p - 0.26) / 0.26)
+                offsetY += CGFloat(droop) * s * 0.011
+                tiltRad = 0.022 * droop
+            } else if p < 0.74 {
+                sprite = f[2]
+                if p > 0.70 { nextSprite = f[3]; blend = (p - 0.70) / 0.04 }
+                let sway = sin(t * 2.2)
+                offsetY += CGFloat(0.012 + 0.006 * sway) * s
+                tiltRad = 0.028 + 0.012 * sway
+            } else {
+                sprite = f[3]
+                let joltP = min(1.0, (p - 0.74) / 0.26)
+                let snap = joltP < 0.45 ? sin((joltP / 0.45) * .pi) : 0
+                offsetY -= CGFloat(snap) * s * 0.034
+                scaleX = 1.0 - CGFloat(snap) * 0.024
+                scaleY = 1.0 + CGFloat(snap) * 0.032
+                tiltRad = -0.022 * snap
+            }
+        } else if cameo.action == .musicVibe && actions.music.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.music
+            let beat = CGFloat(abs(sin(t * 4.4)))
+            if p < 0.22 {
+                sprite = f[0]
+                if p > 0.16 { nextSprite = f[1]; blend = (p - 0.16) / 0.06 }
+                offsetY -= beat * s * 0.008
+            } else if p < 0.50 {
+                sprite = f[1]
+                if p > 0.43 { nextSprite = f[2]; blend = (p - 0.43) / 0.07 }
+                let groove = sin((p - 0.22) / 0.28 * .pi)
+                offsetY -= beat * s * 0.014
+                tiltRad = -0.028 * groove
+            } else if p < 0.78 {
+                sprite = f[2]
+                if p > 0.71 { nextSprite = f[3]; blend = (p - 0.71) / 0.07 }
+                let groove = sin((p - 0.50) / 0.28 * .pi)
+                offsetY -= beat * s * 0.014
+                tiltRad = 0.028 * groove
+            } else {
+                sprite = f[3]
+                offsetY -= beat * s * 0.010
+                tiltRad = sin(t * 4.4) * 0.014
+            }
+        } else if cameo.action == .stretchRefresh && actions.stretch.count >= 4 {
+            let p = cameo.localProgress
+            let f = actions.stretch
+            if p < 0.22 {
+                sprite = f[0]
+                if p > 0.16 { nextSprite = f[1]; blend = (p - 0.16) / 0.06 }
+                offsetY -= CGFloat(Self.zhiSmoothstep(p / 0.22)) * s * 0.008
+            } else if p < 0.54 {
+                sprite = f[1]
+                if p > 0.47 { nextSprite = f[2]; blend = (p - 0.47) / 0.07 }
+                let env = sin((p - 0.22) / 0.32 * .pi)
+                offsetY -= CGFloat(env) * s * 0.018
+                scaleX = 1.0 - CGFloat(env) * 0.020
+                scaleY = 1.0 + CGFloat(env) * 0.036
+            } else if p < 0.78 {
+                sprite = f[2]
+                if p > 0.71 { nextSprite = f[3]; blend = (p - 0.71) / 0.07 }
+                let sigh = sin((p - 0.54) / 0.24 * .pi)
+                offsetY += CGFloat(sigh) * s * 0.008
+                tiltRad = 0.012 * sigh
+            } else {
+                sprite = f[3]
+                let bounce = sin(min(1.0, (p - 0.78) / 0.22) * .pi)
+                offsetY -= CGFloat(bounce) * s * 0.014
+                tiltRad = -0.014 * bounce
+            }
+        } else {
+            switch mood {
+            case .idle:
+                let breath = CGFloat(sin(t * 1.9))
+                offsetY += breath * s * 0.012
+                scaleX = 1.0 + breath * 0.016
+                scaleY = 1.0 - breath * 0.015
+            case .working:
+                offsetY -= CGFloat(abs(sin(t * 5.0))) * s * 0.014
+                tiltRad = sin(t * 2.5) * 0.018
+            case .attention:
+                offsetY -= CGFloat(abs(sin(t * 3.0))) * s * 0.024
+                tiltRad = sin(t * 3.0) * 0.026
+            case .done:
+                offsetY -= CGFloat(abs(sin(t * 3.6))) * s * 0.020
+                tiltRad = sin(t * 1.9) * 0.026
+            }
         }
 
         let drawSide = s * (isCompactStage ? 1.06 : 1.04)
         CompanionSpriteStore.drawFluidSprite(
             ctx: &ctx,
-            sprite: pick.sprite,
-            nextSprite: pick.nextSprite,
-            blend: pick.blend,
-            center: CGPoint(x: cx, y: cy),
+            sprite: sprite,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: w * 0.5, y: s * 0.54 + offsetY),
             drawSide: drawSide,
-            scaleX: m.scaleX,
-            scaleY: m.scaleY,
-            tiltRad: m.tiltRad,
-            flipX: m.facing
+            scaleX: scaleX,
+            scaleY: scaleY,
+            tiltRad: tiltRad,
+            flipX: 1.0
         )
+    }
 
-        switch mood {
-        case .idle:
-            // Sleeping sprite already carries hand-drawn zZz — accent with subtle frosted silver dream star
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.056, color: silverFrost.opacity(0.75), t: t * 0.9)
-
-        case .working:
-            // Gentle rising coffee steam wisp + frosted silver coding sparkle
-            for i in 0..<2 {
-                let p = CGFloat((t * 0.60 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let sx = cx + m.facing * s * (i == 0 ? 0.24 : 0.30) + CGFloat(sin(t * 2.8 + Double(i) * 1.7)) * s * 0.025
-                let sy = cy - s * (0.04 + p * 0.26)
-                let r = s * (0.032 + p * 0.024)
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
-                    with: .color(Color(red: 1.0, green: 0.95, blue: 0.86).opacity(Double(sin(Double(p) * .pi)) * 0.38))
-                )
-            }
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - m.facing * s * 0.32, y: cy - s * 0.30), radius: s * 0.062, color: silverFrost, t: t * 1.5)
-
-        case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.36), radius: s * 0.068, color: bulbGold, t: t * 2.2)
-
-        case .done:
-            // Rising golden coffee-sparkle confetti & silver stars
-            for i in 0..<2 {
-                let p = CGFloat((t * 0.92 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let dx = cx + (i == 0 ? s * 0.28 : -s * 0.30) + CGFloat(sin(t * 4.5 + Double(i) * 2.0)) * s * 0.03
-                let dy = cy - s * 0.16 - p * s * 0.28
-                let dr = s * (0.044 + (1.0 - p) * 0.022)
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
-                    with: .color((i == 0 ? bulbGold : silverFrost).opacity(Double(sin(Double(p) * .pi)) * 0.92))
-                )
-            }
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.082, color: bulbGold, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.080, color: silverFrost, t: t + 0.9)
-        }
+    private func drawSilverCoffee(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        _ = patrolSpan
+        _ = poke
+        drawZhiIsleSilverCoffeeStage(ctx: &ctx, w: w, s: s, time: t, pokeAge: 99, moodCameoAge: 99, doneAge: 99)
     }
 
     private func drawCyberDataTrail(
