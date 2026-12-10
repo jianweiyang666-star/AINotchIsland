@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PORT="${1:-/dev/cu.usbserial-10}"
+if [[ -n "${1:-}" ]]; then
+  PORT="$1"
+else
+  PORT="$(ls /dev/cu.usbserial-* /dev/cu.wchusbserial* 2>/dev/null | head -n 1 || true)"
+  PORT="${PORT:-/dev/cu.usbserial-10}"
+fi
 BAUD="${2:-230400}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ESP32_DIR="$(dirname "$SCRIPT_DIR")"

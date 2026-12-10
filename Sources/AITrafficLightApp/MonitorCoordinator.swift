@@ -496,9 +496,54 @@ public final class MonitorCoordinator: ObservableObject {
         }
     }
 
+    private static func shortHardwareAppName(_ app: AIApp) -> String {
+        switch app {
+        case .antigravity: return "Antigravity"
+        case .codex: return "Codex"
+        case .claude: return "Claude"
+        case .workBuddy: return "WorkBuddy"
+        case .cursor: return "Cursor"
+        case .qwenWork: return "QwenWork"
+        case .openCode: return "OpenCode"
+        case .cline: return "Cline"
+        }
+    }
+
+    private static func summarizeHardwareApps(for state: TaskLightState, tasks: [TaskItem]) -> String {
+        var order: [AIApp] = []
+        var counts: [AIApp: Int] = [:]
+        for task in tasks where task.state == state {
+            if counts[task.app] == nil {
+                order.append(task.app)
+            }
+            counts[task.app, default: 0] += 1
+        }
+        guard !order.isEmpty else { return "" }
+
+        let parts: [String] = order.map { app in
+            let name = shortHardwareAppName(app)
+            let cnt = counts[app] ?? 1
+            return cnt > 1 ? "\(name) x\(cnt)" : name
+        }
+        let joined = parts.joined(separator: ", ")
+        if joined.count <= 22 {
+            return joined
+        }
+        if parts.count >= 2 {
+            let first = parts[0]
+            let extra = parts.count - 1
+            let compact = "\(first) +\(extra)"
+            if compact.count <= 22 {
+                return compact
+            }
+        }
+        return String(joined.prefix(21)) + "."
+    }
+
     public func syncHardwareBridge(force: Bool = false) {
         let mood = activeMood
-        let priorityTask = effectiveTasks.first { task in
+        let currentTasks = effectiveTasks
+        let priorityTask = currentTasks.first { task in
             switch mood {
             case .attention: return task.state == .red
             case .working: return task.state == .yellow
@@ -506,20 +551,14 @@ public final class MonitorCoordinator: ObservableObject {
             case .idle: return false
             }
         }
-        let appLabel: String
-        if let app = priorityTask?.app {
-            switch app {
-            case .antigravity: appLabel = "Antigravity"
-            case .codex: appLabel = "Codex"
-            case .claude: appLabel = "Claude"
-            case .workBuddy: appLabel = "WorkBuddy"
-            case .cursor: appLabel = "Cursor"
-            case .qwenWork: appLabel = "QwenWork"
-            case .openCode: appLabel = "OpenCode"
-            case .cline: appLabel = "Cline/Roo"
-            }
-        } else {
-            appLabel = ""
+        let appLabel = priorityTask.map { Self.shortHardwareAppName($0.app) } ?? ""
+        let snap = usageSnapshot
+        let totalTok = max(0, snap.todayTotalTokens)
+        let usageApps: [ESP32UsageAppItem] = snap.byApp.prefix(4).map { item in
+            let pct = totalTok > 0
+                ? max(1, min(100, Int(round(Double(item.todayTokens) / Double(totalTok) * 100.0))))
+                : 0
+            return ESP32UsageAppItem(id: item.app.rawValue, tokens: item.todayTokens, pct: pct)
         }
         let payload = ESP32HardwarePayload(
             skin: theme.rawValue,
@@ -527,8 +566,16 @@ public final class MonitorCoordinator: ObservableObject {
             red: redCount,
             yellow: yellowCount,
             green: greenCount,
+            redApps: Self.summarizeHardwareApps(for: .red, tasks: currentTasks),
+            yellowApps: Self.summarizeHardwareApps(for: .yellow, tasks: currentTasks),
+            greenApps: Self.summarizeHardwareApps(for: .green, tasks: currentTasks),
             activeApp: appLabel,
-            poke: pokeNonce
+            poke: pokeNonce,
+            todayTokens: totalTok,
+            todayCostCents: max(0, Int(round(snap.todayEstimatedCostUSD * 100.0))),
+            dailyBudget: max(0, dailyTokenBudget),
+            codex5hPct: snap.codexRateLimits?.primaryUsedPercent,
+            usageApps: usageApps
         )
         hardwareBridge.sync(payload: payload, force: force)
     }

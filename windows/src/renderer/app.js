@@ -28,6 +28,7 @@
   const usageStripIconEl = document.getElementById('usage-strip-icon');
   const usageStripTotalEl = document.getElementById('usage-strip-total');
   const usageMiniBarEl = document.getElementById('usage-mini-bar');
+  const usageMiniLegendEl = document.getElementById('usage-mini-legend');
   const usageStripTagEl = document.getElementById('usage-strip-tag');
   const usageStripCaretEl = document.getElementById('usage-strip-caret');
   const usageBackdropEl = document.getElementById('usage-backdrop');
@@ -105,16 +106,112 @@
       codexRateLimits: null,
     },
     supportedApps: [
-      { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
-      { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
-      { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
-      { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
-      { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
-      { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
-      { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
-      { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
+      { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#4285f4' },
+      { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#10a37f' },
+      { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#d97757' },
+      { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#00a4ff' },
+      { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#e2e8f0' },
+      { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#615ced' },
+      { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#eab308' },
+      { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#f43f8e' },
     ],
   };
+
+  // Single source of truth for each AI platform's official company brand colors & mini vector logo marks
+  const APP_BRAND_STYLES = {
+    antigravity: {
+      primary: '#4285f4',
+      text: '#6ca8ff',
+      bar: 'linear-gradient(90deg, #4285f4 0%, #34a853 42%, #fbbc04 74%, #ea4335 100%)',
+    },
+    codex: {
+      primary: '#10a37f',
+      text: '#26dc9f',
+      bar: 'linear-gradient(90deg, #10a37f 0%, #22d39e 100%)',
+    },
+    claude: {
+      primary: '#d97757',
+      text: '#f49774',
+      bar: 'linear-gradient(90deg, #d97757 0%, #f2926f 100%)',
+    },
+    workbuddy: {
+      primary: '#00a4ff',
+      text: '#48ceff',
+      bar: 'linear-gradient(90deg, #0095ff 0%, #34ccff 100%)',
+    },
+    cursor: {
+      primary: '#e2e8f0',
+      text: '#f1f5f9',
+      bar: 'linear-gradient(90deg, #bfcbd9 0%, #f8fafc 100%)',
+    },
+    qwenwork: {
+      primary: '#615ced',
+      text: '#a198ff',
+      bar: 'linear-gradient(90deg, #615ced 0%, #9685ff 100%)',
+    },
+    opencode: {
+      primary: '#eab308',
+      text: '#fcd34d',
+      bar: 'linear-gradient(90deg, #eab308 0%, #fde047 100%)',
+    },
+    cline: {
+      primary: '#f43f8e',
+      text: '#ff7ab8',
+      bar: 'linear-gradient(90deg, #ec4899 0%, #fb71b5 100%)',
+    },
+  };
+
+  let brandSvgSeq = 0;
+
+  function getAppBrandStyle(appId) {
+    return APP_BRAND_STYLES[appId] || {
+      primary: '#4285f4',
+      text: '#6ca8ff',
+      bar: 'linear-gradient(90deg, #4285f4 0%, #6ca8ff 100%)',
+    };
+  }
+
+  function brandLogoSvg(appId, size = 12, muted = false) {
+    brandSvgSeq += 1;
+    const gid = `bg${brandSvgSeq}`;
+    const op = muted ? '0.34' : '1';
+    const common = `class="brand-logo-svg" width="${size}" height="${size}" viewBox="0 0 16 16" style="opacity:${op}" aria-hidden="true"`;
+    switch (appId) {
+      case 'antigravity':
+        return `<svg ${common}><defs><linearGradient id="${gid}" x1="12%" y1="78%" x2="88%" y2="22%"><stop offset="0%" stop-color="#4285f4"/><stop offset="40%" stop-color="#34a853"/><stop offset="72%" stop-color="#fbbc04"/><stop offset="100%" stop-color="#ea4335"/></linearGradient></defs><path d="M8 0.8 Q9.15 6.85 15.2 8 Q9.15 9.15 8 15.2 Q6.85 9.15 0.8 8 Q6.85 6.85 8 0.8 Z" fill="url(#${gid})"/></svg>`;
+      case 'codex': {
+        const petals = [0, 60, 120, 180, 240, 300]
+          .map((deg) => `<path d="M-1.3 -1.9 L2.1 -1.9 A2.55 2.55 0 1 0 0.8 -6.6 L-1.3 -1.9" transform="rotate(${deg})"/>`)
+          .join('');
+        return `<svg ${common}><g transform="translate(8 8)" fill="none" stroke="#1fd198" stroke-width="1.32" stroke-linecap="round" stroke-linejoin="round">${petals}</g></svg>`;
+      }
+      case 'claude': {
+        let rays = '';
+        for (let i = 0; i < 8; i += 1) {
+          const ang = (i * Math.PI) / 4 + Math.PI / 8;
+          const r2 = i % 2 === 0 ? 7.2 : 6.0;
+          const x1 = (8 + Math.cos(ang) * 2.0).toFixed(2);
+          const y1 = (8 + Math.sin(ang) * 2.0).toFixed(2);
+          const x2 = (8 + Math.cos(ang) * r2).toFixed(2);
+          const y2 = (8 + Math.sin(ang) * r2).toFixed(2);
+          rays += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+        }
+        return `<svg ${common}><g stroke="#ee8a66" stroke-width="1.85" stroke-linecap="round">${rays}</g><circle cx="8" cy="8" r="2.1" fill="#ee8a66"/></svg>`;
+      }
+      case 'qwenwork':
+        return `<svg ${common}><defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#6860fa"/><stop offset="100%" stop-color="#a594ff"/></linearGradient></defs><polygon points="8,0.8 9.9,6.1 15.2,8 9.9,9.9 8,15.2 6.1,9.9 0.8,8 6.1,6.1" fill="url(#${gid})"/><circle cx="8" cy="8" r="2.0" fill="rgba(255,255,255,0.92)"/></svg>`;
+      case 'workbuddy':
+        return `<svg ${common}><defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0095ff"/><stop offset="100%" stop-color="#38d0ff"/></linearGradient></defs><path d="M2.2 5.2 L3.0 1.2 L6.1 3.8 L9.9 3.8 L13.0 1.2 L13.8 5.2 A3.2 3.2 0 0 1 14.7 7.5 L14.7 10.7 A3.3 3.3 0 0 1 11.4 14 L4.6 14 A3.3 3.3 0 0 1 1.3 10.7 L1.3 7.5 A3.2 3.2 0 0 1 2.2 5.2 Z" fill="url(#${gid})"/><rect x="4.5" y="7.1" width="2.1" height="3.8" rx="1.05" fill="#fff"/><rect x="9.4" y="7.1" width="2.1" height="3.8" rx="1.05" fill="#fff"/></svg>`;
+      case 'cursor':
+        return `<svg ${common}><polygon points="8,1.0 14.1,4.5 8,8.0 1.9,4.5" fill="#f8fafc"/><polygon points="8,8.0 14.1,4.5 14.1,11.5 8,15.0" fill="#cbd5e1"/><polygon points="8,8.0 1.9,4.5 1.9,11.5 8,15.0" fill="#768499"/></svg>`;
+      case 'opencode':
+        return `<svg ${common}><rect x="1.4" y="2.2" width="13.2" height="11.6" rx="2.7" fill="rgba(250,204,21,0.18)" stroke="#facc15" stroke-width="1.45"/><path d="M4.6 5.9 L7.4 8.0 L4.6 10.1 M8.6 10.1 L11.7 10.1" fill="none" stroke="#facc15" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      case 'cline':
+        return `<svg ${common}><line x1="8" y1="1.3" x2="8" y2="4.2" stroke="#f759a0" stroke-width="1.5" stroke-linecap="round"/><rect x="1.5" y="4.0" width="13.0" height="10.0" rx="3.4" fill="#f43f8e"/><circle cx="5.4" cy="9.0" r="1.5" fill="#fff"/><circle cx="10.6" cy="9.0" r="1.5" fill="#fff"/></svg>`;
+      default:
+        return `<span class="pop-dot" style="background:${getAppBrandStyle(appId).primary};opacity:${op}"></span>`;
+    }
+  }
 
   let isPinnedOpen = false;
   let isPlatformPickerOpen = false;
@@ -575,14 +672,14 @@
     return Array.isArray(state.supportedApps) && state.supportedApps.length > 0
       ? state.supportedApps
       : [
-          { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
-          { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
-          { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
-          { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
-          { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
-          { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
-          { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
-          { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
+          { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#4285f4' },
+          { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#10a37f' },
+          { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#d97757' },
+          { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#00a4ff' },
+          { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#e2e8f0' },
+          { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#615ced' },
+          { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#eab308' },
+          { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#f43f8e' },
         ];
   }
 
@@ -993,24 +1090,68 @@
     usageStripCaretEl.textContent = isUsagePopoverOpen ? '▴' : '▾';
 
     usageMiniBarEl.innerHTML = '';
-    const appColorMap = new Map(getSupportedApps().map((a) => [a.id, a.color]));
-    if (ratio !== null) {
+    const appsMeta = new Map(getSupportedApps().map((a) => [a.id, a]));
+    const shownApps = Array.isArray(snap.byApp) ? snap.byApp.slice(0, 4) : [];
+    const displayedSum = Math.max(1, shownApps.reduce((acc, item) => acc + (Number(item.todayTokens) || 0), 0));
+
+    if (isExceeded) {
       const seg = document.createElement('span');
       seg.className = 'usage-mini-seg';
-      seg.style.width = `${Math.max(5, Math.min(100, Math.round(ratio * 100)))}%`;
-      seg.style.background = isExceeded ? '#ff5c61' : (isWarn ? '#ffb86c' : '#38de8f');
+      seg.style.width = '100%';
+      seg.style.background = '#ff5c61';
       usageMiniBarEl.appendChild(seg);
-    } else if (snap.todayTotalTokens > 0 && Array.isArray(snap.byApp)) {
-      for (const item of snap.byApp.slice(0, 4)) {
+    } else if (snap.todayTotalTokens > 0 && shownApps.length > 0) {
+      const fillPct = ratio !== null ? Math.max(8, Math.min(100, ratio * 100)) : 100;
+      const trackGroup = document.createElement('span');
+      trackGroup.className = 'usage-mini-group';
+      trackGroup.style.width = `${fillPct}%`;
+      for (const item of shownApps) {
+        const brand = getAppBrandStyle(item.app);
         const seg = document.createElement('span');
         seg.className = 'usage-mini-seg';
-        seg.style.width = `${Math.max(4, Math.round((item.todayTokens / snap.todayTotalTokens) * 100))}%`;
-        seg.style.background = appColorMap.get(item.app) || '#8cb8ff';
-        usageMiniBarEl.appendChild(seg);
+        seg.style.flex = `${Math.max(4, Math.round((item.todayTokens / displayedSum) * 1000))} 1 0%`;
+        seg.style.background = brand.bar;
+        trackGroup.appendChild(seg);
+      }
+      usageMiniBarEl.appendChild(trackGroup);
+    }
+
+    if (usageMiniLegendEl) {
+      usageMiniLegendEl.innerHTML = '';
+      if (snap.todayTotalTokens > 0 && Array.isArray(snap.byApp) && snap.byApp.length > 0) {
+        const total = Math.max(1, snap.todayTotalTokens);
+        const topTwo = snap.byApp.slice(0, 2);
+        for (const item of topTwo) {
+          const brand = getAppBrandStyle(item.app);
+          const pct = Math.max(1, Math.round((item.todayTokens / total) * 100));
+          const chip = document.createElement('span');
+          chip.className = 'usage-legend-item';
+          chip.innerHTML = `${brandLogoSvg(item.app, 9.5)}<span style="color:${brand.text}">${pct}%</span>`;
+          usageMiniLegendEl.appendChild(chip);
+        }
+        if (snap.byApp.length > 2) {
+          const more = document.createElement('span');
+          more.className = 'usage-legend-more';
+          more.textContent = `+${snap.byApp.length - 2}`;
+          usageMiniLegendEl.appendChild(more);
+        }
       }
     }
 
+    if (snap.todayTotalTokens > 0 && Array.isArray(snap.byApp) && snap.byApp.length > 0) {
+      const total = Math.max(1, snap.todayTotalTokens);
+      const breakdownText = snap.byApp.slice(0, 5).map((item) => {
+        const meta = appsMeta.get(item.app);
+        const pct = Math.round((item.todayTokens / total) * 100);
+        return `${meta ? meta.shortTag : item.app} ${formatTokens(item.todayTokens)} (${pct}%)`;
+      }).join(' · ');
+      usageStripEl.title = `今日各平台用量：${breakdownText}（点击查看详情与预算设置）`;
+    } else {
+      usageStripEl.title = '点击查看今日各平台本地 Token 用量与每日预算提醒设置';
+    }
+
     usageStripTagEl.classList.remove('warn', 'exceeded');
+    usageStripTagEl.style.color = '';
     if (ratio !== null) {
       const pct = Math.round(ratio * 100);
       usageStripTagEl.textContent = `预算 ${pct}%`;
@@ -1018,15 +1159,17 @@
       else if (isWarn) usageStripTagEl.classList.add('warn');
     } else if (snap.codexRateLimits && snap.codexRateLimits.primaryUsedPercent != null) {
       const p = snap.codexRateLimits.primaryUsedPercent;
-      usageStripTagEl.textContent = `Codex 5h ${p}%`;
+      usageStripTagEl.innerHTML = `${brandLogoSvg('codex', 9.5)}<span>5h ${p}%</span>`;
       if (p >= 80) usageStripTagEl.classList.add('warn');
+      else usageStripTagEl.style.color = getAppBrandStyle('codex').text;
     } else if (snap.highContextTaskCount > 0) {
       usageStripTagEl.textContent = `${snap.highContextTaskCount} 个高上下文`;
       usageStripTagEl.classList.add('warn');
     } else if (snap.byApp && snap.byApp.length > 0) {
       const top = snap.byApp[0];
-      const found = getSupportedApps().find((a) => a.id === top.app);
-      usageStripTagEl.textContent = `${found ? found.shortTag : top.app} 最多`;
+      const found = appsMeta.get(top.app);
+      usageStripTagEl.innerHTML = `${brandLogoSvg(top.app, 9.5)}<span>${found ? found.shortTag : top.app} 最多</span>`;
+      usageStripTagEl.style.color = getAppBrandStyle(top.app).text;
     } else {
       usageStripTagEl.textContent = '纯本地统计';
     }
@@ -1093,13 +1236,13 @@
       list.appendChild(empty);
     } else {
       const total = Math.max(1, snap.todayTotalTokens);
-      for (const item of snap.byApp.slice(0, 4)) {
+      for (const item of snap.byApp.slice(0, 6)) {
         const meta = appMeta.get(item.app);
-        const color = meta ? meta.color : '#8cb8ff';
+        const brand = getAppBrandStyle(item.app);
         const pct = Math.round((item.todayTokens / total) * 100);
         const row = document.createElement('div');
         row.className = 'usage-pop-row';
-        row.innerHTML = `<span class="pop-dot" style="background:${color}"></span><span class="usage-pop-name">${meta ? meta.shortTag : item.app}</span><span class="usage-pop-track"><span class="usage-pop-fill" style="width:${Math.max(4, pct)}%;background:${color}"></span></span><span class="usage-pop-val">${formatTokens(item.todayTokens)} (${pct}%)</span>`;
+        row.innerHTML = `${brandLogoSvg(item.app, 12.5)}<span class="usage-pop-name">${meta ? meta.shortTag : item.app}</span><span class="usage-pop-track"><span class="usage-pop-fill" style="width:${Math.max(4, pct)}%;background:${brand.bar}"></span></span><span class="usage-pop-val">${formatTokens(item.todayTokens)} (${pct}%)</span>`;
         list.appendChild(row);
       }
     }
@@ -1269,9 +1412,10 @@
     grid.className = 'platform-pop-grid';
     for (const appInfo of apps) {
       const enabled = !draftDisabledApps.has(appInfo.id);
+      const brand = getAppBrandStyle(appInfo.id);
       const row = document.createElement('button');
       row.className = `platform-pop-row${enabled ? ' checked' : ''}`;
-      row.innerHTML = `<span class="pop-box" style="${enabled ? `background:${appInfo.color};border-color:${appInfo.color};color:#10141c` : ''}">${enabled ? '✓' : ''}</span><span class="pop-label">${appInfo.label}</span><span class="pop-dot" style="background:${appInfo.color};opacity:${enabled ? 0.92 : 0.25}"></span>`;
+      row.innerHTML = `<span class="pop-box" style="${enabled ? `background:${brand.primary};border-color:${brand.primary};color:#10141c` : ''}">${enabled ? '✓' : ''}</span><span class="pop-label">${appInfo.label}</span>${brandLogoSvg(appInfo.id, 11.5, !enabled)}`;
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         if (draftDisabledApps.has(appInfo.id)) draftDisabledApps.delete(appInfo.id);
@@ -1421,7 +1565,7 @@
 
       const badge = document.createElement('span');
       badge.className = `app-badge ${task.app}`;
-      badge.textContent = appLabels[task.app] || task.app;
+      badge.innerHTML = `${brandLogoSvg(task.app, 9.5)}<span>${appLabels[task.app] || task.app}</span>`;
 
       const titleEl = document.createElement('span');
       titleEl.className = 'task-title';

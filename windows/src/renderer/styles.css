@@ -1070,19 +1070,58 @@ html, body {
   white-space: nowrap;
 }
 
+.brand-logo-svg {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
 .usage-mini-bar {
-  width: 64px;
-  height: 5px;
+  width: 72px;
+  height: 6px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.13);
   overflow: hidden;
   display: inline-flex;
   flex-shrink: 0;
 }
 
+.usage-mini-group {
+  height: 100%;
+  display: inline-flex;
+  gap: 1.5px;
+  border-radius: 99px;
+  overflow: hidden;
+}
+
 .usage-mini-seg {
   height: 100%;
   display: block;
+  min-width: 3px;
+}
+
+.usage-mini-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5.5px;
+  flex-shrink: 0;
+}
+
+.usage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  font-size: 9.2px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage-legend-more {
+  font-size: 8.8px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.46);
+  white-space: nowrap;
 }
 
 .usage-strip-spacer {
@@ -1090,9 +1129,12 @@ html, body {
 }
 
 .usage-strip-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 9.8px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.64);
+  color: rgba(255, 255, 255, 0.68);
   white-space: nowrap;
 }
 
@@ -1200,9 +1242,9 @@ html, body {
 
 .usage-pop-track {
   flex: 1;
-  height: 5px;
+  height: 5.5px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.11);
   overflow: hidden;
 }
 
@@ -1897,20 +1939,24 @@ html, body {
 }
 
 .app-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
   font-size: 9.5px;
   font-weight: 700;
   padding: 1.5px 5.5px;
   border-radius: 5px;
+  border: 0.5px solid transparent;
   flex-shrink: 0;
 }
-.app-badge.antigravity { background: rgba(94, 152, 255, 0.26); color: #8cb8ff; }
-.app-badge.codex { background: rgba(255, 255, 255, 0.16); color: #eef3ff; }
-.app-badge.claude { background: rgba(242, 140, 74, 0.26); color: #ffb984; }
-.app-badge.workbuddy { background: rgba(115, 186, 255, 0.24); color: #8cc4ff; }
-.app-badge.cursor { background: rgba(179, 143, 255, 0.24); color: #c7abff; }
-.app-badge.qwenwork { background: rgba(97, 173, 255, 0.24); color: #8ac4ff; }
-.app-badge.opencode { background: rgba(82, 224, 168, 0.24); color: #75f0be; }
-.app-badge.cline { background: rgba(255, 128, 184, 0.24); color: #ffa3cc; }
+.app-badge.antigravity { background: rgba(66, 133, 244, 0.22); border-color: rgba(108, 168, 255, 0.36); color: #6ca8ff; }
+.app-badge.codex { background: rgba(16, 163, 127, 0.22); border-color: rgba(38, 220, 159, 0.36); color: #26dc9f; }
+.app-badge.claude { background: rgba(217, 119, 87, 0.22); border-color: rgba(244, 151, 116, 0.36); color: #f49774; }
+.app-badge.workbuddy { background: rgba(0, 164, 255, 0.22); border-color: rgba(72, 206, 255, 0.36); color: #48ceff; }
+.app-badge.cursor { background: rgba(255, 255, 255, 0.15); border-color: rgba(255, 255, 255, 0.28); color: #f1f5f9; }
+.app-badge.qwenwork { background: rgba(97, 92, 237, 0.24); border-color: rgba(161, 152, 255, 0.38); color: #a198ff; }
+.app-badge.opencode { background: rgba(234, 179, 8, 0.22); border-color: rgba(252, 211, 77, 0.36); color: #fcd34d; }
+.app-badge.cline { background: rgba(244, 63, 142, 0.22); border-color: rgba(255, 122, 184, 0.36); color: #ff7ab8; }
 
 .task-title {
   font-size: 12px;

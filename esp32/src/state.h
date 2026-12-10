@@ -17,6 +17,12 @@ enum LinkSource : uint8_t {
   LINK_USB
 };
 
+struct UsageAppEntry {
+  BrandId brand = BRAND_GEMINI;
+  uint64_t tokens = 0;
+  uint8_t pct = 0;
+};
+
 struct IslandState {
   // Synced from Mac AINotchIsland (or local preview)
   SkinId skin = SKIN_SILVER_COFFEE;
@@ -25,9 +31,23 @@ struct IslandState {
   uint16_t yellowCount = 0;
   uint16_t greenCount = 0;
   char activeApp[32] = "";
+  char redApps[36] = "";
+  char yellowApps[36] = "";
+  char greenApps[36] = "";
   uint32_t pokeNonce = 0;
+  uint32_t lastRemotePoke = 0;
+  SkinId lastRemoteSkin = SKIN_COUNT;
+  MoodId lastRemoteMood = MOOD_COUNT;
   uint32_t lastSyncMs = 0;
   LinkSource linkSource = LINK_NONE;
+
+  // Live daily Token usage & per-platform quotas synced from Mac LocalUsageMonitor
+  uint64_t usageTotalTokens = 0;
+  uint32_t usageCostCents = 0;
+  uint64_t usageDailyBudget = 0;
+  int16_t  codex5hPct = -1; // -1 if unavailable, 0..100 otherwise
+  uint8_t  usageAppCount = 0;
+  UsageAppEntry usageApps[4];
 
   // Local on-device demo preview (double-click BOOT cycles working/done/attention/idle)
   bool localPreviewActive = false;
@@ -46,6 +66,15 @@ struct IslandState {
   bool rotate180 = false;   // Flip portrait 180 deg for 3D-printed case cable routing
   bool configDirty = false;
   bool forcePortalRequested = false;
+
+  // Per-device identity & 1-to-1 owner pairing (prevents multi-Mac collisions on shared WiFi)
+  char deviceId[8] = "0000";          // 4-char uppercase hex suffix from ESP32 eFuse MAC
+  char deviceName[20] = "AI-0000";    // Unique display & Bonjour instance name
+  char mdnsHost[28] = "ainotch";      // Unique hostname: ainotch-xxxx
+  char pairCode[8] = "0000";          // 4-digit numeric pairing code (persisted in NVS)
+  bool paired = false;                // True once an owner Mac authenticates with pairCode
+  uint32_t showPairCodeUntilMs = 0;   // Non-zero when user requested revealing pairCode on screen
+  bool resetPairRequested = false;    // Triggered by triple-click BOOT or Web Console
 
   // Clock offset fallback from Mac epoch if NTP hasn't synced yet
   int64_t macTimeOffsetSec = 0;

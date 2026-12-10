@@ -2,13 +2,13 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <math.h>
+#include <string.h>
 #include <time.h>
 #include "config.h"
 #include "state.h"
 #include "assets.h"
 
 // Subclass ST7789 to keep the display's crisp factory-calibrated VCOM/Gamma
-// (matching ESP-IDF esp_lcd_new_panel_st7789 in Xiaozhi instead of JLX240 washout gamma)
 struct Panel_ST7789_Native : public lgfx::Panel_ST7789 {
 protected:
   const uint8_t* getInitCommands(uint8_t listno) const override {
@@ -25,7 +25,7 @@ protected:
 
 // ============================================================================
 // LovyanGFX Display Driver for GOOUUU ESP32-S3-CAM V1.5 + bread-compact-wifi-s3cam
-// ST7789 240x320 IPS over SPI3_HOST @ 40MHz DMA
+// Physical ST7789 240x320 IPS over SPI3_HOST @ 40MHz DMA -> Rotated to 320x240 Landscape
 // ============================================================================
 class LGFX_S3Cam : public lgfx::LGFX_Device {
   Panel_ST7789_Native panel_;
@@ -55,10 +55,10 @@ public:
       cfg.pin_cs           = LCD_PIN_CS;
       cfg.pin_rst          = LCD_PIN_RST;
       cfg.pin_busy         = -1;
-      cfg.panel_width      = SCREEN_W;
-      cfg.panel_height     = SCREEN_H;
-      cfg.memory_width     = SCREEN_W;
-      cfg.memory_height    = SCREEN_H;
+      cfg.panel_width      = PANEL_W;  // Physical 240
+      cfg.panel_height     = PANEL_H;  // Physical 320
+      cfg.memory_width     = PANEL_W;
+      cfg.memory_height    = PANEL_H;
       cfg.offset_x         = 0;
       cfg.offset_y         = 0;
       cfg.offset_rotation  = 0;
@@ -66,7 +66,7 @@ public:
       cfg.dummy_read_bits  = 1;
       cfg.readable         = false;
       cfg.invert           = true;   // IPS panel (DISPLAY_INVERT_COLOR = true)
-      cfg.rgb_order        = false;  // Panel hardware BGR order (fixes warm orange vs blue swap!)
+      cfg.rgb_order        = true;   // Standard RGB order (matches xiaozhi-esp32 DISPLAY_RGB_ORDER = RGB)
       cfg.dlen_16bit       = false;
       cfg.bus_shared       = false;
       panel_.config(cfg);
@@ -84,69 +84,55 @@ public:
   }
 };
 
-struct Particle {
-  bool active = false;
-  uint8_t kind = 0; // 0=spark, 1=zZz, 2=confetti, 3=heart, 4=star, 5=bubble, 6=note
-  float x = 0, y = 0;
-  float vx = 0, vy = 0;
-  float life = 0, maxLife = 1.0f;
-  uint8_t r = 255, g = 255, b = 255;
-  uint8_t sz = 2;
-};
-
-struct BgStar {
-  uint8_t x, y;
-  uint8_t phase;
-  uint8_t size;
-};
-
-// Static twinkling starfield coordinates for calm idle night-sky atmosphere
-static const BgStar kBgStars[16] = {
-  { 26,  66,  10, 1 }, { 58,  84,  45, 2 }, { 92,  64,  88, 1 }, { 148,  68, 130, 1 },
-  {190,  76, 175, 2 }, {216,  98, 210, 1 }, { 34, 118, 240, 1 }, { 206, 132,  30, 1 },
-  { 22, 162,  95, 2 }, {218, 174, 155, 1 }, { 42, 198, 200, 1 }, { 198, 206,  60, 2 },
-  { 76,  72, 120, 1 }, {168,  88,  15, 1 }, { 30, 140, 180, 1 }, { 212, 152, 230, 1 },
-};
-
 // ============================================================================
-// Purpose-Built 240x320 Portrait Desk Diorama Renderer (30fps PSRAM Double-Buffer)
-// Designed specifically for a vertical rectangular 3D-printed desk display!
+// Proposal B: 320x240 Landscape Split-Column Frosted-Glass Desk Dashboard
+// - Left column (108px): StandBy Clock + Date + Mascot Stage + Coffee Status Pill + Active/Codex 5h
+// - Right top   (184px): Mac-Notch 3-Bulb Traffic-Light Stadium Capsule (停冲 / 冲泡 / 满杯)
+// - Right bottom(184px): Today Token Usage & Multi-Platform Brand-Logo Quota Card
+//                        (Google 4-Color Gemini, OpenAI Emerald Codex, Anthropic Claude, Qwen, etc.)
 // ============================================================================
 class IslandRenderer {
 public:
   bool begin() {
     tft_.init();
-    tft_.setRotation(0);
+    tft_.setRotation(1); // 320x240 Landscape (rotate180 switches to 3)
     tft_.setBrightness(245);
     tft_.fillScreen(TFT_BLACK);
 
     canvas_.setColorDepth(16);
     canvas_.setPsram(true);
     if (!canvas_.createSprite(SCREEN_W, SCREEN_H)) {
-      Serial.println("[Renderer] Failed to allocate 240x320 PSRAM canvas!");
+      Serial.println("[Renderer] Failed to allocate 320x240 PSRAM canvas!");
       return false;
     }
     canvas_.setTextDatum(MC_DATUM);
 
-    // Precompute smooth 128x128 Gaussian-like radial glow LUT in PSRAM
-    glowLut_ = (uint8_t*)heap_caps_malloc(128 * 128, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // Precompute smooth 320x240 backlit frosted-slate wallpaper in PSRAM
+    bgBuf_ = (uint16_t*)heap_caps_malloc((size_t)SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (bgBuf_) {
+      buildFrostedWallpaper();
+    }
+
+    // Precompute 96x96 smooth radial Gaussian glow LUT for traffic-light halos
+    glowLut_ = (uint8_t*)heap_caps_malloc(96 * 96, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (glowLut_) {
-      for (int y = 0; y < 128; y++) {
-        float dy = (y - 63.5f) / 64.0f;
-        for (int x = 0; x < 128; x++) {
-          float dx = (x - 63.5f) / 64.0f;
+      for (int y = 0; y < 96; y++) {
+        float dy = (y - 47.5f) / 48.0f;
+        for (int x = 0; x < 96; x++) {
+          float dx = (x - 47.5f) / 48.0f;
           float d2 = dx * dx + dy * dy;
           if (d2 >= 1.0f) {
-            glowLut_[y * 128 + x] = 0;
+            glowLut_[y * 96 + x] = 0;
           } else {
             float f = 1.0f - d2;
-            f = f * f;
-            glowLut_[y * 128 + x] = (uint8_t)(f * 255.0f);
+            f = f * f * f;
+            glowLut_[y * 96 + x] = (uint8_t)(f * 255.0f);
           }
         }
       }
     }
-    Serial.println("[Renderer] 240x320 Portrait Desk Stage ready.");
+
+    Serial.println("[Renderer] 320x240 Landscape Split-Column Dashboard (Proposal B) ready.");
     return true;
   }
 
@@ -157,266 +143,97 @@ public:
     }
     if (rot180 != curRot180_) {
       curRot180_ = rot180;
-      tft_.setRotation(rot180 ? 2 : 0);
+      tft_.setRotation(rot180 ? 3 : 1);
     }
   }
 
   void renderFrame(const IslandState& st, uint32_t nowMs) {
     applyHardwarePrefs(st.brightness, st.rotate180);
 
-    // Trigger juicy star-burst jump on Mac poke or BOOT skin switch
     if (st.pokeNonce != lastPokeNonce_) {
       lastPokeNonce_ = st.pokeNonce;
-      pokeStartMs_ = nowMs;
-      zhiPokeSlot_ = (zhiPokeSlot_ % 7) + 1;
-      spawnPokeBurst(SCREEN_W * 0.5f, 166.0f);
+      pokeHopStartMs_ = nowMs;
     }
 
-    // Show clean high-contrast QR Setup screen when waiting for WiFi
     if (st.netMode == NET_PORTAL_AP && !st.hidePortalOverlay) {
       renderPortalScreen(st, nowMs);
       canvas_.pushSprite(&tft_, 0, 0);
       return;
     }
 
-    float dt = (lastFrameMs_ == 0) ? 0.033f : min(0.1f, (nowMs - lastFrameMs_) / 1000.0f);
-    lastFrameMs_ = nowMs;
     float t = nowMs / 1000.0f;
-
     bool macLinked = (st.linkSource != LINK_NONE) && ((nowMs - st.lastSyncMs) < MAC_LINK_TIMEOUT_MS);
-    bool isLocalDemo = !macLinked && st.localPreviewActive;
-    MoodId effectiveMood = macLinked ? st.mood : (isLocalDemo ? st.localPreviewMood : MOOD_IDLE);
+    bool isLocalDemo = st.localPreviewActive;
+    MoodId effectiveMood = isLocalDemo ? st.localPreviewMood : (macLinked ? st.mood : MOOD_IDLE);
 
-    if (effectiveMood != lastEffectiveMood_) {
-      if (effectiveMood == MOOD_ATTENTION || effectiveMood == MOOD_DONE) {
-        moodCameoStartMs_ = nowMs;
-      }
-      if (effectiveMood == MOOD_DONE) {
-        doneEnteredStartMs_ = nowMs;
-      }
-      lastEffectiveMood_ = effectiveMood;
+    uint16_t showRed    = macLinked ? st.redCount    : 0;
+    uint16_t showYellow = macLinked ? st.yellowCount : 0;
+    uint16_t showGreen  = macLinked ? st.greenCount  : 0;
+    const char* redApps    = macLinked ? st.redApps    : "";
+    const char* yellowApps = macLinked ? st.yellowApps : "";
+    const char* greenApps  = macLinked ? st.greenApps  : "";
+
+    uint64_t showUsageTotal = macLinked ? st.usageTotalTokens : 0;
+    uint32_t showCostCents  = macLinked ? st.usageCostCents   : 0;
+    uint64_t showBudget     = macLinked ? st.usageDailyBudget : 0;
+    int16_t  showCodex5h    = macLinked ? st.codex5hPct       : -1;
+    uint8_t  showAppCount   = macLinked ? st.usageAppCount    : 0;
+    UsageAppEntry showApps[4];
+    for (uint8_t i = 0; i < min<uint8_t>(4, showAppCount); i++) {
+      showApps[i] = st.usageApps[i];
     }
 
-    // Counts shown on HUD (demo counts during double-click preview so effects shine!)
-    uint16_t showRed    = macLinked ? st.redCount    : (isLocalDemo && effectiveMood == MOOD_ATTENTION ? 1 : 0);
-    uint16_t showYellow = macLinked ? st.yellowCount : (isLocalDemo && effectiveMood == MOOD_WORKING   ? 2 : 0);
-    uint16_t showGreen  = macLinked ? st.greenCount  : (isLocalDemo && effectiveMood == MOOD_DONE      ? 2 : 0);
-
-    const SkinMeta& skinMeta = kSkins[st.skin];
-    const SkinSprites& sprites = gAssets.getSkin(st.skin);
-
-    // Smooth RGB color transition when mood or skin switches
-    float targetR, targetG, targetB;
-    getMoodAuraColor(effectiveMood, skinMeta, targetR, targetG, targetB);
-    float blendRate = min(1.0f, dt * 4.5f);
-    curAuraR_ += (targetR - curAuraR_) * blendRate;
-    curAuraG_ += (targetG - curAuraG_) * blendRate;
-    curAuraB_ += (targetB - curAuraB_) * blendRate;
-
-    // 1. Deep OLED Jet Black Canvas
-    canvas_.fillScreen(0x0000);
-
-    // 2. Full-Height Radial Ambient Mood Glow (centered on hero stage)
-    float breathSpeed = (effectiveMood == MOOD_ATTENTION) ? 5.8f
-                      : (effectiveMood == MOOD_WORKING)   ? 3.1f
-                      : (effectiveMood == MOOD_DONE)      ? 2.8f : 1.4f;
-    float breath = 0.5f + 0.5f * sinf(t * breathSpeed);
-    float glowPower = (effectiveMood == MOOD_IDLE)      ? (0.16f + 0.07f * breath)
-                    : (effectiveMood == MOOD_WORKING)   ? (0.28f + 0.12f * breath)
-                    : (effectiveMood == MOOD_DONE)      ? (0.32f + 0.12f * breath)
-                    :                                     (0.36f + 0.22f * breath);
-    drawAmbientGlow(120, 166, (uint8_t)curAuraR_, (uint8_t)curAuraG_, (uint8_t)curAuraB_, glowPower);
-
-    // 3. Mood-Specific Full-Screen Backdrop Atmosphere
-    if (effectiveMood == MOOD_IDLE) {
-      drawIdleStarfield(t, skinMeta);
-    } else if (effectiveMood == MOOD_WORKING) {
-      drawWorkingAtmosphere(t, skinMeta);
-    } else if (effectiveMood == MOOD_DONE) {
-      drawDoneSpotlights(t);
-    } else if (effectiveMood == MOOD_ATTENTION) {
-      drawAttentionSonar(t);
+    if (isLocalDemo) {
+      showRed    = (effectiveMood == MOOD_ATTENTION) ? 1 : 0;
+      showYellow = (effectiveMood == MOOD_WORKING)   ? 2 : (effectiveMood == MOOD_ATTENTION ? 1 : 0);
+      showGreen  = (effectiveMood == MOOD_DONE)      ? 1 : 0;
+      redApps    = (showRed > 0)    ? "Claude" : "";
+      yellowApps = (showYellow > 0) ? "Gemini x2" : "";
+      greenApps  = (showGreen > 0)  ? "Codex" : "";
+      showUsageTotal = 140400000ULL;
+      showCostCents  = 11512;
+      showBudget     = 0;
+      showCodex5h    = 18;
+      showAppCount   = 4;
+      showApps[0].brand = BRAND_GEMINI; showApps[0].tokens = 89000000ULL; showApps[0].pct = 64;
+      showApps[1].brand = BRAND_CODEX;  showApps[1].tokens = 31000000ULL; showApps[1].pct = 22;
+      showApps[2].brand = BRAND_CLAUDE; showApps[2].tokens = 14000000ULL; showApps[2].pct = 10;
+      showApps[3].brand = BRAND_QWEN;   showApps[3].tokens =  6400000ULL; showApps[3].pct =  4;
     }
 
-    // 4. Grounded Perspective Spotlight Stage Floor (y = 244)
-    drawStageFloor(effectiveMood, skinMeta, t, breath);
-
-    // 5. Mascot Choreography — ZhiIsle Specialty White Coffee Cup + 7-Action Cameo for SilverCoffee!
-    float pokeAge = (pokeStartMs_ > 0 && nowMs >= pokeStartMs_) ? ((nowMs - pokeStartMs_) / 1000.0f) : 99.0f;
-    float moodCameoAge = (moodCameoStartMs_ > 0 && nowMs >= moodCameoStartMs_) ? ((nowMs - moodCameoStartMs_) / 1000.0f) : 99.0f;
-    float doneAge = (doneEnteredStartMs_ > 0 && nowMs >= doneEnteredStartMs_) ? ((nowMs - doneEnteredStartMs_) / 1000.0f) : 99.0f;
-    float offsetX = 0.0f;
-    float offsetY = 0.0f;
-    float scaleX = 1.0f;
-    float scaleY = 1.0f;
-    bool flipX = false;
-
-    if (st.skin == SKIN_SILVER_COFFEE) {
-      drawZhiIsleSilverCoffeeStage(sprites, effectiveMood, t, pokeAge, moodCameoAge, doneAge);
+    // 1. Copy precomputed backlit frosted-slate 320x240 wallpaper into PSRAM canvas
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (fb && bgBuf_) {
+      memcpy(fb, bgBuf_, (size_t)SCREEN_W * SCREEN_H * 2);
     } else {
-      const DecodedSprite* curSprite = &sprites.idle;
-      if (pokeAge < 0.72f && sprites.done.valid()) {
-        curSprite = &sprites.done;
-        float p = pokeAge / 0.72f;
-        if (p < 0.15f) {
-          float c = sinf((p / 0.15f) * 3.14159f);
-          scaleY = 1.0f - 0.11f * c;
-          scaleX = 1.0f + 0.09f * c;
-        } else if (p < 0.80f) {
-          float jp = (p - 0.15f) / 0.65f;
-          float arc = sinf(jp * 3.14159f);
-          offsetY = -arc * 28.0f;
-          scaleY = 1.0f + 0.09f * arc;
-          scaleX = 1.0f - 0.06f * arc;
-        } else {
-          float lp = (p - 0.80f) / 0.20f;
-          float sq = sinf(lp * 3.14159f);
-          scaleY = 1.0f - 0.10f * sq;
-          scaleX = 1.0f + 0.08f * sq;
-        }
-      } else if (effectiveMood == MOOD_IDLE) {
-        curSprite = &sprites.idle;
-        float b = sinf(t * 2.0f);
-        scaleY = 1.0f + 0.034f * b;
-        scaleX = 1.0f - 0.026f * b;
-        offsetY = -max(0.0f, b) * 2.5f;
-      } else if (effectiveMood == MOOD_WORKING) {
-        if (skinMeta.isDuoduo) {
-          float cycle = fmodf(t, 11.0f);
-          if (cycle < 4.4f) {
-            curSprite = &sprites.run[0];
-            float patrol = sinf(cycle * 1.45f);
-            float vel = cosf(cycle * 1.45f);
-            offsetX = patrol * 30.0f;
-            flipX = (vel < 0);
-            float step = fabsf(sinf(cycle * 8.5f));
-            offsetY = -step * 9.0f;
-            scaleY = 0.95f + step * 0.09f;
-            scaleX = 1.04f - step * 0.07f;
-          } else if (cycle < 6.2f) {
-            curSprite = &sprites.run[1];
-            float jp = fmodf(cycle - 4.4f, 0.9f) / 0.9f;
-            float arc = sinf(jp * 3.14159f);
-            offsetY = -arc * 22.0f;
-            scaleY = 0.94f + arc * 0.14f;
-            scaleX = 1.05f - arc * 0.10f;
-          } else if (cycle < 8.6f) {
-            curSprite = &sprites.run[2];
-            float b = sinf(t * 4.2f);
-            scaleY = 1.0f + 0.03f * b;
-            scaleX = 1.0f - 0.02f * b;
-          } else {
-            curSprite = &sprites.run[3];
-            float b = sinf(t * 4.5f);
-            scaleY = 1.0f + 0.04f * b;
-            scaleX = 1.0f - 0.03f * b;
-          }
-        } else {
-          int frame = ((int)(t * 8.5f)) % 4;
-          curSprite = sprites.run[frame].valid() ? &sprites.run[frame] : &sprites.working;
-          float patrol = sinf(t * 1.15f);
-          float vel = cosf(t * 1.15f);
-          offsetX = patrol * 28.0f;
-          flipX = (vel < 0);
-          float step = fabsf(sinf(t * 8.5f * 1.57f));
-          offsetY = -step * 8.5f;
-          scaleY = 0.95f + step * 0.09f;
-          scaleX = 1.04f - step * 0.07f;
-        }
-      } else if (effectiveMood == MOOD_DONE) {
-        int frame = ((int)(t * 6.5f)) % 4;
-        curSprite = sprites.dance[frame].valid() ? &sprites.dance[frame] : &sprites.done;
-        float beat = fabsf(sinf(t * 6.5f));
-        offsetY = -beat * 15.0f;
-        offsetX = sinf(t * 3.25f) * 11.0f;
-        scaleY = 0.92f + beat * 0.15f;
-        scaleX = 1.07f - beat * 0.11f;
-      } else { // MOOD_ATTENTION
-        curSprite = sprites.attention.valid() ? &sprites.attention : &sprites.idle;
-        float phase = fmodf(t, 1.35f);
-        if (phase < 0.28f) {
-          float arc = sinf((phase / 0.28f) * 3.14159f);
-          offsetY = -arc * 18.0f;
-          scaleY = 0.93f + arc * 0.15f;
-          scaleX = 1.06f - arc * 0.10f;
-        } else if (phase < 0.36f) {
-          float sq = sinf(((phase - 0.28f) / 0.08f) * 3.14159f);
-          scaleY = 1.0f - 0.11f * sq;
-          scaleX = 1.0f + 0.09f * sq;
-        } else if (phase < 0.60f) {
-          float arc = sinf(((phase - 0.36f) / 0.24f) * 3.14159f);
-          offsetY = -arc * 12.0f;
-          scaleY = 0.95f + arc * 0.12f;
-          scaleX = 1.04f - arc * 0.08f;
-        } else if (phase < 0.85f) {
-          offsetX = sinf((phase - 0.60f) * 38.0f) * 3.5f;
-        }
-      }
-
-      // 6. Dynamic Ground Contact Shadow beneath Mascot
-      float jumpH = max(0.0f, -offsetY);
-      int shRx = max(24, (int)(48 * scaleX - jumpH * 0.65f));
-      int shRy = max(4,  (int)(8 - jumpH * 0.14f));
-      canvas_.fillEllipse((int)(120 + offsetX), 245, shRx, shRy, rgb565(12, 14, 22));
-
-      // 7. Blit Hero 168x168 Mascot with Real Foot-Anchored Squash & Stretch!
-      if (curSprite && curSprite->valid()) {
-        blitSpriteA8Scaled(*curSprite, 120.0f + offsetX, 247.0f + offsetY, scaleX, scaleY, flipX, 255);
-      }
+      canvas_.fillScreen(rgb565(26, 33, 50));
     }
 
-    // 8. Working Horizon Comet Energy Bar
-    if (effectiveMood == MOOD_WORKING) {
-      drawWorkingEnergyWave(t, skinMeta);
-    }
+    // 2. Left Column (x=10..118, y=10..230): Clock + Mascot Stage + Status Pill + Active/Codex5h
+    drawLeftColumn(st, effectiveMood, macLinked, isLocalDemo,
+                   showRed, showYellow, showGreen, redApps, yellowApps, greenApps,
+                   showUsageTotal, showBudget, showCodex5h, t, nowMs);
 
-    // 9. Attention Floating Coral "!" Alert Orb (non-ZhiIsle skins; ZhiIsle shows radar dot on cup lid)
-    if (effectiveMood == MOOD_ATTENTION && st.skin != SKIN_SILVER_COFFEE) {
-      int bx = 194;
-      int by = (int)(84 + sinf(t * 7.5f) * 4.5f);
-      canvas_.fillCircle(bx, by, 14, rgb565(255, 68, 78));
-      canvas_.drawCircle(bx, by, 15, rgb565(255, 175, 180));
-      canvas_.setFont(&fonts::Font2);
-      canvas_.setTextColor(TFT_WHITE);
-      canvas_.drawString("!", bx + 1, by + 1);
-      canvas_.setFont(&fonts::Font0);
-    }
+    // 3. Right Top (x=126..310, y=10..82): Mac-Notch 3-Bulb Traffic-Light Capsule
+    drawRightTrafficLights(showRed, showYellow, showGreen, t);
 
-    // 10. Rich Skin-Themed Particle System (trails follow mascot X during working!)
-    updateAndDrawParticles(effectiveMood, skinMeta, 120.0f + offsetX, dt, t);
+    // 4. Right Bottom (x=126..310, y=90..230): Company-Brand Token Usage & Quota Dashboard
+    drawRightUsageDashboard(showUsageTotal, showCostCents, showBudget, showAppCount, showApps);
 
-    // 11. Subtle Perimeter Ambilight Glow Frame (looks awesome inside 3D-printed case!)
-    drawPerimeterAmbilight(effectiveMood, skinMeta, t, breath);
-
-    // 12. Borderless Apple StandBy-Style Top HUD (Mood + Big Clock + Adaptive Dots)
-    drawTopStandbyHud(st, effectiveMood, macLinked, isLocalDemo, showRed, showYellow, showGreen, t);
-
-    // 13. Sleek Minimal Floating Glass Dock at Bottom (14px safe bottom margin)
-    drawBottomMiniDock(st, effectiveMood, macLinked, isLocalDemo, nowMs);
-
-    // 14. Single 40MHz DMA Frame Push — 0 flicker, 0 tearing!
+    // 5. Single 40MHz DMA push — silky 30fps, zero tearing
     canvas_.pushSprite(&tft_, 0, 0);
   }
 
 private:
   LGFX_S3Cam tft_;
   LGFX_Sprite canvas_;
+  uint16_t* bgBuf_ = nullptr;
   uint8_t* glowLut_ = nullptr;
 
   uint8_t curBrightness_ = 245;
   bool curRot180_ = false;
-  uint32_t lastFrameMs_ = 0;
   uint32_t lastPokeNonce_ = 0;
-  uint32_t pokeStartMs_ = 0;
-  uint32_t moodCameoStartMs_ = 0;
-  uint32_t doneEnteredStartMs_ = 0;
-  MoodId lastEffectiveMood_ = MOOD_IDLE;
-  uint8_t zhiPokeSlot_ = 0;
-
-  float curAuraR_ = 150, curAuraG_ = 165, curAuraB_ = 200;
-  static constexpr int kMaxParticles = 22;
-  Particle particles_[kMaxParticles];
-  float particleSpawnAccum_ = 0.0f;
+  uint32_t pokeHopStartMs_ = 0;
 
   static inline uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
     return ((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (b >> 3);
@@ -434,485 +251,510 @@ private:
     return (uint16_t)((r << 11) | (g << 5) | b);
   }
 
-  void getMoodAuraColor(MoodId mood, const SkinMeta& skin, float& r, float& g, float& b) {
-    switch (mood) {
-      case MOOD_IDLE:
-        r = skin.r * 0.55f + 42.0f;
-        g = skin.g * 0.55f + 50.0f;
-        b = skin.b * 0.65f + 78.0f;
-        break;
-      case MOOD_WORKING:
-        r = 64.0f + skin.r * 0.34f;
-        g = 168.0f + skin.g * 0.25f;
-        b = 255.0f;
-        break;
-      case MOOD_DONE:
-        r = 46.0f; g = 235.0f; b = 152.0f;
-        break;
-      case MOOD_ATTENTION:
-      default:
-        r = 255.0f; g = 66.0f; b = 78.0f;
-        break;
+  static inline uint16_t addGlow565(uint16_t bg, uint8_t gr, uint8_t gg, uint8_t gb, uint8_t alpha) {
+    if (alpha < 4) return bg;
+    int br = ((bg >> 11) & 0x1F) << 3;
+    int bgc = ((bg >> 5) & 0x3F) << 2;
+    int bb = (bg & 0x1F) << 3;
+    int r = min(255, br + ((gr * alpha) >> 8));
+    int g = min(255, bgc + ((gg * alpha) >> 8));
+    int b = min(255, bb + ((gb * alpha) >> 8));
+    return rgb565((uint8_t)r, (uint8_t)g, (uint8_t)b);
+  }
+
+  static inline int frostGrain(int x, int y) {
+    uint32_t h = (uint32_t)(x * 374761393U) ^ (uint32_t)(y * 668265263U);
+    h = (h ^ (h >> 13)) * 1274126177U;
+    return (int)((h >> 24) & 0x07) - 3;
+  }
+
+  static inline void formatTokensCompact(uint64_t count, char* buf, size_t len) {
+    if (count >= 1000000000ULL) {
+      snprintf(buf, len, "%.1fB", (double)count / 1e9);
+    } else if (count >= 1000000ULL) {
+      double m = (double)count / 1e6;
+      if (m >= 100.0) snprintf(buf, len, "%.0fM", m);
+      else if (m >= 10.0) snprintf(buf, len, "%.0fM", m);
+      else snprintf(buf, len, "%.1fM", m);
+    } else if (count >= 1000ULL) {
+      double k = (double)count / 1e3;
+      if (k >= 100.0) snprintf(buf, len, "%.0fK", k);
+      else snprintf(buf, len, "%.1fK", k);
+    } else {
+      snprintf(buf, len, "%llu", (unsigned long long)count);
     }
   }
 
-  void drawAmbientGlow(int cx, int cy, uint8_t cr, uint8_t cg, uint8_t cb, float intensity) {
-    if (!glowLut_) return;
+  static inline uint16_t sampleBrandBar565(BrandId brand, float t) {
+    t = constrain(t, 0.0f, 1.0f);
+    if (brand == BRAND_GEMINI) {
+      // Unmistakable Google 4-color spectrum: Blue -> Green -> Yellow -> Red
+      uint8_t r, g, b;
+      if (t < 0.42f) {
+        float u = t / 0.42f;
+        r = (uint8_t)(66 + (52 - 66) * u);
+        g = (uint8_t)(133 + (168 - 133) * u);
+        b = (uint8_t)(244 + (83 - 244) * u);
+      } else if (t < 0.74f) {
+        float u = (t - 0.42f) / 0.32f;
+        r = (uint8_t)(52 + (251 - 52) * u);
+        g = (uint8_t)(168 + (188 - 168) * u);
+        b = (uint8_t)(83 + (4 - 83) * u);
+      } else {
+        float u = (t - 0.74f) / 0.26f;
+        r = (uint8_t)(251 + (234 - 251) * u);
+        g = (uint8_t)(188 + (67 - 188) * u);
+        b = (uint8_t)(4 + (53 - 4) * u);
+      }
+      return rgb565(r, g, b);
+    }
+    const BrandMeta& bm = kBrands[(brand < BRAND_COUNT) ? brand : BRAND_GEMINI];
+    uint8_t r = (uint8_t)(bm.r1 + (bm.r2 - bm.r1) * t);
+    uint8_t g = (uint8_t)(bm.g1 + (bm.g2 - bm.g1) * t);
+    uint8_t b = (uint8_t)(bm.b1 + (bm.b2 - bm.b1) * t);
+    return rgb565(r, g, b);
+  }
+
+  void buildFrostedWallpaper() {
+    for (int y = 0; y < SCREEN_H; y++) {
+      float fy = y / (float)(SCREEN_H - 1);
+      for (int x = 0; x < SCREEN_W; x++) {
+        float fx = x / (float)(SCREEN_W - 1);
+        float r = 34.0f - 12.0f * fy + 7.0f * (1.0f - fabsf(fx - 0.65f));
+        float g = 42.0f - 14.0f * fy + 9.0f * (1.0f - fabsf(fx - 0.55f));
+        float b = 61.0f - 18.0f * fy + 14.0f * (1.0f - fabsf(fx - 0.60f));
+
+        // Ambient cool ice-blue bokeh orb (top-right behind traffic capsule)
+        float dx1 = (x - SCREEN_W * 0.80f) / 140.0f;
+        float dy1 = (y - SCREEN_H * 0.24f) / 105.0f;
+        float d1 = dx1 * dx1 + dy1 * dy1;
+        if (d1 < 1.0f) {
+          float k = (1.0f - d1);
+          k = k * k;
+          r += 16.0f * k;
+          g += 30.0f * k;
+          b += 46.0f * k;
+        }
+
+        // Ambient twilight indigo bokeh orb (lower-left behind mascot column)
+        float dx2 = (x - SCREEN_W * 0.16f) / 140.0f;
+        float dy2 = (y - SCREEN_H * 0.78f) / 110.0f;
+        float d2 = dx2 * dx2 + dy2 * dy2;
+        if (d2 < 1.0f) {
+          float k = (1.0f - d2);
+          k = k * k;
+          r += 18.0f * k;
+          g += 14.0f * k;
+          b += 34.0f * k;
+        }
+
+        int gr = frostGrain(x, y);
+        uint8_t ir = (uint8_t)constrain((int)r + gr, 0, 255);
+        uint8_t ig = (uint8_t)constrain((int)g + gr, 0, 255);
+        uint8_t ib = (uint8_t)constrain((int)b + gr, 0, 255);
+        bgBuf_[y * SCREEN_W + x] = __builtin_bswap16(rgb565(ir, ig, ib));
+      }
+    }
+  }
+
+  void drawFrostedGlassPanel(int x, int y, int w, int h, int rad,
+                             uint8_t tintR, uint8_t tintG, uint8_t tintB,
+                             uint8_t fillAlpha, uint8_t rimR, uint8_t rimG, uint8_t rimB,
+                             uint8_t topRimAlpha = 96, uint8_t botRimAlpha = 42) {
     uint16_t* fb = (uint16_t*)canvas_.getBuffer();
     if (!fb) return;
-    const int rad = 126;
+
+    int x0 = max(0, x);
+    int y0 = max(0, y);
+    int x1 = min(SCREEN_W - 1, x + w - 1);
+    int y1 = min(SCREEN_H - 1, y + h - 1);
+    float rf = (float)rad;
+
+    int innerLeft   = x + rad;
+    int innerRight  = x + w - 1 - rad;
+    int innerTop    = y + rad;
+    int innerBottom = y + h - 1 - rad;
+
+    for (int py = y0; py <= y1; py++) {
+      uint16_t* row = fb + py * SCREEN_W;
+      float vy = (py - y) / (float)max(1, h - 1);
+
+      int sheen = (vy < 0.32f) ? (int)((1.0f - vy / 0.32f) * 18.0f) : 0;
+      uint8_t tr = (uint8_t)min(255, (int)tintR + sheen);
+      uint8_t tg = (uint8_t)min(255, (int)tintG + sheen);
+      uint8_t tb = (uint8_t)min(255, (int)tintB + sheen);
+      uint16_t tintCol = rgb565(tr, tg, tb);
+      uint8_t rimA = (uint8_t)(topRimAlpha + (int)((botRimAlpha - topRimAlpha) * vy));
+      uint16_t rimCol = rgb565(rimR, rimG, rimB);
+
+      int dyCorner = 0;
+      if (py < innerTop) dyCorner = innerTop - py;
+      else if (py > innerBottom) dyCorner = py - innerBottom;
+
+      for (int px = x0; px <= x1; px++) {
+        int dxCorner = 0;
+        if (px < innerLeft) dxCorner = innerLeft - px;
+        else if (px > innerRight) dxCorner = px - innerRight;
+
+        float distToEdge;
+        if (dxCorner > 0 && dyCorner > 0) {
+          distToEdge = sqrtf((float)(dxCorner * dxCorner + dyCorner * dyCorner)) - rf;
+        } else {
+          int dxEdge = min(px - x, (x + w - 1) - px);
+          int dyEdge = min(py - y, (y + h - 1) - py);
+          distToEdge = -(float)min(dxEdge, dyEdge);
+        }
+
+        if (distToEdge > 0.75f) continue;
+
+        uint16_t bg = __builtin_bswap16(row[px]);
+        float cov = constrain(0.75f - distToEdge, 0.0f, 1.0f);
+        uint8_t fa = (uint8_t)(fillAlpha * cov);
+        uint16_t out = blend565(bg, tintCol, fa);
+
+        if (distToEdge > -1.35f) {
+          float rimCov = cov * constrain((distToEdge + 1.35f) / 1.35f, 0.0f, 1.0f);
+          out = blend565(out, rimCol, (uint8_t)(rimA * rimCov));
+        }
+
+        row[px] = __builtin_bswap16(out);
+      }
+    }
+  }
+
+  void drawRadialGlow(int cx, int cy, int rad, uint8_t cr, uint8_t cg, uint8_t cb, float intensity) {
+    if (!glowLut_ || intensity <= 0.01f) return;
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (!fb) return;
+
     int x0 = max(0, cx - rad);
     int x1 = min(SCREEN_W - 1, cx + rad - 1);
     int y0 = max(0, cy - rad);
     int y1 = min(SCREEN_H - 1, cy + rad - 1);
     int scale = (int)(intensity * 256.0f);
+    int diam = rad * 2;
 
     for (int y = y0; y <= y1; y++) {
-      int ly = ((y - (cy - rad)) * 128) / (rad * 2);
-      if (ly < 0 || ly >= 128) continue;
-      const uint8_t* lutRow = glowLut_ + ly * 128;
+      int ly = ((y - (cy - rad)) * 96) / diam;
+      if (ly < 0 || ly >= 96) continue;
+      const uint8_t* lutRow = glowLut_ + ly * 96;
       uint16_t* fbRow = fb + y * SCREEN_W;
       for (int x = x0; x <= x1; x++) {
-        int lx = ((x - (cx - rad)) * 128) / (rad * 2);
-        if (lx < 0 || lx >= 128) continue;
-        uint32_t v = (lutRow[lx] * scale) >> 8;
-        if (v < 14) continue; // Smooth clean cutoff eliminates dark 1-LSB green quantization ring!
-        uint8_t pr = (uint8_t)((cr * v) >> 8);
-        uint8_t pg = (uint8_t)((cg * v) >> 8);
-        uint8_t pb = (uint8_t)((cb * v) >> 8);
-        // Align 6-bit green to 5-bit floor in very dark fade zone so tail never shifts greenish
-        if (v < 36) pg &= 0xF8;
-        if ((pr | pg | pb) < 8) continue;
-        uint16_t col = rgb565(pr, pg, pb);
-        fbRow[x] = __builtin_bswap16(col);
+        int lx = ((x - (cx - rad)) * 96) / diam;
+        if (lx < 0 || lx >= 96) continue;
+        uint32_t a = (lutRow[lx] * scale) >> 8;
+        if (a < 5) continue;
+        if (a > 255) a = 255;
+        uint16_t bg = __builtin_bswap16(fbRow[x]);
+        fbRow[x] = __builtin_bswap16(addGlow565(bg, cr, cg, cb, (uint8_t)a));
       }
     }
   }
 
-  void drawIdleStarfield(float t, const SkinMeta& skin) {
-    for (int i = 0; i < 16; i++) {
-      float tw = 0.25f + 0.75f * (0.5f + 0.5f * sinf(t * 1.6f + kBgStars[i].phase * 0.045f));
-      uint8_t sr = (uint8_t)((140 + skin.r * 0.35f) * tw);
-      uint8_t sg = (uint8_t)((155 + skin.g * 0.35f) * tw);
-      uint8_t sb = (uint8_t)((215 + skin.b * 0.15f) * tw);
-      uint16_t c = rgb565(sr, sg, sb);
-      int x = kBgStars[i].x, y = kBgStars[i].y;
-      if (kBgStars[i].size >= 2 && tw > 0.65f) {
-        canvas_.drawFastHLine(x - 2, y, 5, c);
-        canvas_.drawFastVLine(x, y - 2, 5, c);
-      } else {
-        canvas_.fillCircle(x, y, 1, c);
-      }
-    }
-  }
-
-  void drawWorkingAtmosphere(float t, const SkinMeta& skin) {
-    // Subtle vertical rising energy speed streaks on left & right flanks of the 240x320 stage
-    for (int i = 0; i < 6; i++) {
-      int lx = (i < 3) ? (18 + i * 16) : (184 + (i - 3) * 16);
-      float phase = fmodf(t * (0.9f + (i % 3) * 0.25f) + i * 0.31f, 1.0f);
-      int ly = 238 - (int)(phase * 175.0f);
-      int len = 14 + (i % 3) * 8;
-      float fade = sinf(phase * 3.14159f) * 0.45f;
-      uint16_t c = rgb565((uint8_t)((70 + skin.r * 0.4f) * fade),
-                          (uint8_t)((165 + skin.g * 0.3f) * fade),
-                          (uint8_t)(255 * fade));
-      canvas_.drawFastVLine(lx, max(58, ly - len), min(len, ly - 58), c);
-    }
-  }
-
-  void drawDoneSpotlights(float t) {
-    // Soft sweeping celebration spotlight beams from top-left and top-right
-    int xL = 105 + (int)(sinf(t * 2.1f) * 44.0f);
-    int xR = 135 - (int)(sinf(t * 1.8f + 0.8f) * 44.0f);
-    uint16_t beamL = rgb565(18, 62, 46);
-    uint16_t beamR = rgb565(56, 48, 18);
-    // Thin glowing rays rather than heavy solid triangles so ambient glow stays soft
-    for (int k = -10; k <= 10; k += 5) {
-      canvas_.drawLine(24, 56, xL + k, 246, beamL);
-      canvas_.drawLine(216, 56, xR + k, 246, beamR);
-    }
-  }
-
-  void drawAttentionSonar(float t) {
-    for (int k = 0; k < 2; k++) {
-      float p = fmodf(t * 1.15f + k * 0.5f, 1.0f);
-      int rad = (int)(44 + p * 74);
-      float a = (1.0f - p) * 0.65f;
-      uint16_t rc = rgb565((uint8_t)(255 * a), (uint8_t)(66 * a), (uint8_t)(78 * a));
-      canvas_.drawCircle(120, 166, rad, rc);
-      if (rad > 2) canvas_.drawCircle(120, 166, rad - 1, rc);
-    }
-  }
-
-  void drawStageFloor(MoodId mood, const SkinMeta& skin, float t, float breath) {
-    const int fy = 246;
-    // Deep, understated translucent dark stage disk (keeps high contrast on TFT glass!)
-    uint8_t fr = (uint8_t)(curAuraR_ * (0.09f + 0.03f * breath));
-    uint8_t fg = (uint8_t)(curAuraG_ * (0.09f + 0.03f * breath));
-    uint8_t fb = (uint8_t)(curAuraB_ * (0.09f + 0.03f * breath));
-    canvas_.fillEllipse(120, fy, 88, 13, rgb565(fr, fg & 0xF8, fb));
-    // Crisp thin luminous stage ring
-    uint8_t rr = (uint8_t)(curAuraR_ * (0.38f + 0.16f * breath));
-    uint8_t rg = (uint8_t)(curAuraG_ * (0.38f + 0.16f * breath));
-    uint8_t rb = (uint8_t)(curAuraB_ * (0.38f + 0.16f * breath));
-    canvas_.drawEllipse(120, fy, 88, 13, rgb565(rr, rg, rb));
-    if (mood == MOOD_DONE) {
-      int pulseRx = 62 + (int)(sinf(t * 6.5f) * 8.0f);
-      canvas_.drawEllipse(120, fy, pulseRx, 8, rgb565(64, 225, 145));
-    }
-  }
-
-  // Foot-anchored fixed-point scaled 8-bit anti-aliased sprite blitter (zero float math per pixel!)
-  void blitSpriteA8Scaled(const DecodedSprite& sp, float footCenterX, float footY,
-                          float scaleX, float scaleY, bool flipX, uint8_t globalAlpha = 255) {
+  // Smooth rounded horizontal brand-gradient bar (direct framebuffer alpha-blended capsule)
+  void drawBrandProgressBar(int x, int y, int w, int h, float fillFrac, BrandId brand) {
     uint16_t* fb = (uint16_t*)canvas_.getBuffer();
-    if (!fb || !sp.valid() || globalAlpha < 6) return;
+    if (!fb || w <= 2 || h <= 1) return;
 
-    int dstW = max(1, (int)roundf(sp.w * scaleX));
-    int dstH = max(1, (int)roundf(sp.h * scaleY));
-    int dx0 = (int)roundf(footCenterX - dstW * 0.5f);
-    int dy0 = (int)roundf(footY - dstH);
+    float rf = h * 0.5f;
+    float cy = y + rf - 0.5f;
+    int fillW = (fillFrac > 0.0f) ? max(h, (int)roundf(w * constrain(fillFrac, 0.0f, 1.0f))) : 0;
 
-    int xStart = max(0, dx0);
-    int yStart = max(0, dy0);
-    int xEnd   = min(SCREEN_W, dx0 + dstW);
-    int yEnd   = min(SCREEN_H, dy0 + dstH);
-    if (xStart >= xEnd || yStart >= yEnd) return;
+    for (int py = max(0, y); py <= min(SCREEN_H - 1, y + h - 1); py++) {
+      uint16_t* row = fb + py * SCREEN_W;
+      float dy = py - cy;
+      for (int px = max(0, x); px <= min(SCREEN_W - 1, x + w - 1); px++) {
+        float dx = 0.0f;
+        if (px < x + rf) dx = (x + rf - 0.5f) - px;
+        else if (px > x + w - 1 - rf) dx = px - (x + w - 0.5f - rf);
+        float dist = (dx > 0.0f) ? (sqrtf(dx * dx + dy * dy) - rf) : (fabsf(dy) - rf);
+        if (dist > 0.5f) continue;
+        float cov = constrain(0.5f - dist, 0.0f, 1.0f);
 
-    int32_t stepX = ((int32_t)sp.w << 16) / dstW;
-    int32_t stepY = ((int32_t)sp.h << 16) / dstH;
+        uint16_t bg = __builtin_bswap16(row[px]);
+        uint16_t track = blend565(bg, TFT_WHITE, (uint8_t)(28.0f * cov));
 
-    int32_t srcYfp = (yStart - dy0) * stepY;
-    for (int y = yStart; y < yEnd; y++) {
-      int sy = srcYfp >> 16;
-      srcYfp += stepY;
-      if (sy < 0 || sy >= sp.h) continue;
-
-      uint16_t* dstRow = fb + y * SCREEN_W;
-      const uint8_t* srcRow = sp.data + (size_t)sy * sp.w * 3;
-      int32_t srcXfp = (xStart - dx0) * stepX;
-
-      for (int x = xStart; x < xEnd; x++) {
-        int sx = srcXfp >> 16;
-        srcXfp += stepX;
-        if (sx < 0 || sx >= sp.w) continue;
-        int rx = flipX ? (sp.w - 1 - sx) : sx;
-        const uint8_t* p = srcRow + rx * 3;
-        uint8_t a = p[2];
-        if (a < 6) continue;
-        if (globalAlpha < 252) {
-          a = (uint8_t)(((uint16_t)a * globalAlpha) >> 8);
-          if (a < 6) continue;
+        int relX = px - x;
+        if (relX < fillW) {
+          float t = (fillW > 1) ? (relX / (float)(fillW - 1)) : 0.0f;
+          uint16_t fg = sampleBrandBar565(brand, t);
+          // Round the right cap of the filled bar cleanly
+          float fcov = cov;
+          if (relX >= fillW - (int)ceilf(rf)) {
+            float fdx = px - (x + fillW - 0.5f - rf);
+            if (fdx > 0.0f) {
+              float fdist = sqrtf(fdx * fdx + dy * dy) - rf;
+              fcov = min(fcov, constrain(0.5f - fdist, 0.0f, 1.0f));
+            }
+          }
+          if (fcov > 0.01f) {
+            track = blend565(track, fg, (uint8_t)(255.0f * fcov));
+          }
         }
-        uint16_t fg = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-        if (a >= 250) {
-          dstRow[x] = __builtin_bswap16(fg);
-        } else {
-          uint16_t bg = __builtin_bswap16(dstRow[x]);
-          dstRow[x] = __builtin_bswap16(blend565(bg, fg, a));
-        }
+        row[px] = __builtin_bswap16(track);
       }
     }
   }
 
-  // ============================================================================
-  // ZhiIsle (智屿) 240x320 Portrait Stage: White Specialty Coffee Cup + 7-Action Cameo
-  // ============================================================================
-  static inline float zhiSmooth(float x) {
-    float c = constrain(x, 0.0f, 1.0f);
-    return c * c * (3.0f - 2.0f * c);
-  }
+  // Stacked multi-company usage bar with crisp 2px dark gaps & exact company brand gradients
+  void drawStackedBrandUsageBar(int x, int y, int w, int h,
+                                uint64_t totalTokens, uint64_t dailyBudget,
+                                uint8_t count, const UsageAppEntry* apps) {
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (!fb || w <= 4 || h <= 2) return;
 
-  static inline float zhiSpringScale(float p) {
-    float c = constrain(p, 0.0f, 1.0f);
-    if (c >= 1.0f) return 1.0f;
-    return 0.74f + 0.26f * (1.0f - expf(-6.8f * c) * cosf(c * 8.4f));
-  }
+    float rf = h * 0.5f;
+    float cy = y + rf - 0.5f;
 
-  void drawZhiMiniStar(int cx, int cy, int r, uint16_t col) {
-    if (r < 2) return;
-    canvas_.drawFastHLine(cx - r, cy, r * 2 + 1, col);
-    canvas_.drawFastVLine(cx, cy - r, r * 2 + 1, col);
-    int d = max(1, r / 3);
-    canvas_.fillRect(cx - d, cy - d, d * 2 + 1, d * 2 + 1, col);
-    canvas_.drawPixel(cx, cy, TFT_WHITE);
-  }
+    bool exceeded = (dailyBudget > 0 && totalTokens >= dailyBudget);
+    int targetW = w;
+    if (dailyBudget > 0 && !exceeded) {
+      float ratio = (float)((double)totalTokens / (double)dailyBudget);
+      targetW = max(h + 2, (int)roundf(w * constrain(ratio, 0.0f, 1.0f)));
+    }
 
-  void drawZhiSteamCurl(float sx, float y0, float curlH, float phase, uint8_t cr, uint8_t cg, uint8_t cb, float alpha) {
-    if (alpha < 0.04f) return;
-    uint16_t col = rgb565((uint8_t)(cr * alpha), (uint8_t)(cg * alpha), (uint8_t)(cb * alpha));
-    const int steps = 12;
-    int prevX = (int)roundf(sx);
-    int prevY = (int)roundf(y0);
-    for (int i = 1; i <= steps; i++) {
-      float f = (float)i / steps;
-      float sway = sinf(phase + f * 4.4f) * (5.2f * sinf(f * 3.14159f));
-      int nx = (int)roundf(sx + sway);
-      int ny = (int)roundf(y0 - f * curlH);
-      canvas_.drawLine(prevX, prevY, nx, ny, col);
-      canvas_.drawLine(prevX + 1, prevY, nx + 1, ny, col);
-      prevX = nx;
-      prevY = ny;
+    // Precompute horizontal segment spans [segStart[i], segEnd[i]) inside [0, targetW)
+    int segStart[4] = {0, 0, 0, 0};
+    int segEnd[4]   = {0, 0, 0, 0};
+    uint8_t segN = min<uint8_t>(4, count);
+    if (!exceeded && totalTokens > 0 && segN > 0) {
+      uint64_t shownSum = 0;
+      for (uint8_t i = 0; i < segN; i++) shownSum += apps[i].tokens;
+      if (shownSum == 0) shownSum = 1;
+      int gap = (segN > 1) ? 2 : 0;
+      int avail = max(4, targetW - gap * (int)(segN - 1));
+      int cur = 0;
+      for (uint8_t i = 0; i < segN; i++) {
+        int sw = (i == segN - 1)
+          ? max(4, targetW - cur)
+          : max(4, (int)roundf(avail * (float)((double)apps[i].tokens / (double)shownSum)));
+        if (cur + sw > targetW) sw = max(1, targetW - cur);
+        segStart[i] = cur;
+        segEnd[i] = cur + sw;
+        cur += sw + gap;
+      }
+    }
+
+    uint16_t alertCol = rgb565(255, 69, 59);
+
+    for (int py = max(0, y); py <= min(SCREEN_H - 1, y + h - 1); py++) {
+      uint16_t* row = fb + py * SCREEN_W;
+      float dy = py - cy;
+      for (int px = max(0, x); px <= min(SCREEN_W - 1, x + w - 1); px++) {
+        float dx = 0.0f;
+        if (px < x + rf) dx = (x + rf - 0.5f) - px;
+        else if (px > x + w - 1 - rf) dx = px - (x + w - 0.5f - rf);
+        float dist = (dx > 0.0f) ? (sqrtf(dx * dx + dy * dy) - rf) : (fabsf(dy) - rf);
+        if (dist > 0.5f) continue;
+        float cov = constrain(0.5f - dist, 0.0f, 1.0f);
+
+        uint16_t bg = __builtin_bswap16(row[px]);
+        uint16_t out = blend565(bg, TFT_WHITE, (uint8_t)(34.0f * cov));
+
+        int relX = px - x;
+        if (exceeded) {
+          out = blend565(bg, alertCol, (uint8_t)(255.0f * cov));
+        } else if (totalTokens > 0 && segN > 0 && relX < targetW) {
+          for (uint8_t i = 0; i < segN; i++) {
+            if (relX >= segStart[i] && relX < segEnd[i]) {
+              int sw = max(1, segEnd[i] - segStart[i] - 1);
+              float t = (relX - segStart[i]) / (float)sw;
+              uint16_t fg = sampleBrandBar565(apps[i].brand, t);
+              out = blend565(bg, fg, (uint8_t)(255.0f * cov));
+              break;
+            }
+          }
+        }
+        row[px] = __builtin_bswap16(out);
+      }
     }
   }
 
-  void drawZhiArtisanCoffeeCup(MoodId mood, float t, float doneAge, float cupScale, float cupAlpha) {
-    if (cupAlpha < 0.04f) return;
+  // Crisp 11x11 procedural vector company logo icons matching Mac AIAppLogoMark & Windows SVG 1:1
+  void drawBrandLogoIcon(BrandId brand, int cx, int cy) {
+    switch (brand) {
+      case BRAND_GEMINI: {
+        // Google 4-color 4-point Gemini sparkle
+        const int r = 5;
+        canvas_.fillTriangle(cx, cy - r, cx + 2, cy - 1, cx - 2, cy - 1, rgb565(234, 67, 53));   // Top Red
+        canvas_.fillTriangle(cx + r, cy, cx + 1, cy - 2, cx + 1, cy + 2, rgb565(251, 188, 4));  // Right Yellow
+        canvas_.fillTriangle(cx, cy + r, cx + 2, cy + 1, cx - 2, cy + 1, rgb565(52, 168, 83));  // Bottom Green
+        canvas_.fillTriangle(cx - r, cy, cx - 1, cy - 2, cx - 1, cy + 2, rgb565(66, 133, 244)); // Left Blue
+        canvas_.fillCircle(cx, cy, 1, rgb565(132, 198, 255));
+        break;
+      }
+      case BRAND_CODEX: {
+        // OpenAI 6-petal emerald blossom
+        uint16_t c = rgb565(30, 211, 152);
+        for (int i = 0; i < 6; i++) {
+          float ang = i * 1.0471975f;
+          int px = cx + (int)roundf(cosf(ang) * 2.4f);
+          int py = cy + (int)roundf(sinf(ang) * 2.4f);
+          canvas_.drawCircle(px, py, 2, c);
+        }
+        break;
+      }
+      case BRAND_CLAUDE: {
+        // Anthropic terracotta 8-ray starburst
+        uint16_t c = rgb565(238, 138, 102);
+        for (int i = 0; i < 8; i++) {
+          float ang = i * 0.785398f + 0.3927f;
+          float rr = (i % 2 == 0) ? 5.0f : 4.0f;
+          canvas_.drawLine(cx, cy, cx + (int)roundf(cosf(ang) * rr), cy + (int)roundf(sinf(ang) * rr), c);
+        }
+        canvas_.fillCircle(cx, cy, 1, c);
+        break;
+      }
+      case BRAND_QWEN: {
+        // Alibaba Tongyi Qwen indigo-purple 4-point star + white core
+        uint16_t c = rgb565(126, 116, 255);
+        canvas_.fillTriangle(cx, cy - 5, cx + 2, cy, cx - 2, cy, c);
+        canvas_.fillTriangle(cx, cy + 5, cx + 2, cy, cx - 2, cy, c);
+        canvas_.fillTriangle(cx - 5, cy, cx, cy - 2, cx, cy + 2, c);
+        canvas_.fillTriangle(cx + 5, cy, cx, cy - 2, cx, cy + 2, c);
+        canvas_.fillCircle(cx, cy, 1, TFT_WHITE);
+        break;
+      }
+      case BRAND_WORKBUDDY: {
+        // Tencent WorkBuddy cat-eared cyan-blue visor bot
+        uint16_t c = rgb565(24, 184, 255);
+        canvas_.fillTriangle(cx - 4, cy - 2, cx - 3, cy - 5, cx - 1, cy - 3, c);
+        canvas_.fillTriangle(cx + 4, cy - 2, cx + 3, cy - 5, cx + 1, cy - 3, c);
+        canvas_.fillRoundRect(cx - 5, cy - 3, 10, 8, 2, c);
+        canvas_.fillRect(cx - 3, cy - 1, 2, 3, TFT_WHITE);
+        canvas_.fillRect(cx + 1, cy - 1, 2, 3, TFT_WHITE);
+        break;
+      }
+      case BRAND_CURSOR: {
+        // Cursor 3D monochrome isometric cube (3 facets)
+        canvas_.fillTriangle(cx, cy - 5, cx + 4, cy - 2, cx, cy, rgb565(248, 250, 252));
+        canvas_.fillTriangle(cx, cy - 5, cx - 4, cy - 2, cx, cy, rgb565(248, 250, 252));
+        canvas_.fillTriangle(cx, cy, cx + 4, cy - 2, cx + 4, cy + 2, rgb565(203, 213, 225));
+        canvas_.fillTriangle(cx, cy, cx + 4, cy + 2, cx, cy + 5, rgb565(203, 213, 225));
+        canvas_.fillTriangle(cx, cy, cx - 4, cy - 2, cx - 4, cy + 2, rgb565(118, 132, 153));
+        canvas_.fillTriangle(cx, cy, cx - 4, cy + 2, cx, cy + 5, rgb565(118, 132, 153));
+        break;
+      }
+      case BRAND_OPENCODE: {
+        // OpenCode amber terminal frame with >_
+        uint16_t c = rgb565(250, 204, 21);
+        canvas_.drawRoundRect(cx - 5, cy - 4, 10, 8, 2, c);
+        canvas_.drawLine(cx - 3, cy - 2, cx - 1, cy, c);
+        canvas_.drawLine(cx - 1, cy, cx - 3, cy + 2, c);
+        canvas_.drawFastHLine(cx, cy + 2, 3, c);
+        break;
+      }
+      case BRAND_CLINE:
+      default: {
+        // Cline / Roo rose-magenta bot head
+        uint16_t c = rgb565(244, 63, 142);
+        canvas_.drawFastVLine(cx, cy - 5, 3, c);
+        canvas_.fillRoundRect(cx - 5, cy - 3, 10, 7, 2, c);
+        canvas_.fillCircle(cx - 2, cy, 1, TFT_WHITE);
+        canvas_.fillCircle(cx + 2, cy, 1, TFT_WHITE);
+        break;
+      }
+    }
+  }
+
+  void drawTrafficBulb(int cx, int cy, float baseR,
+                       uint8_t r, uint8_t g, uint8_t b,
+                       uint16_t count, bool whiteText, float pulse) {
     uint16_t* fb = (uint16_t*)canvas_.getBuffer();
     if (!fb) return;
 
-    const float u = 4.6f * cupScale;
-    float rattleX = 0.0f;
-    float bobY = 0.0f;
-    if (mood == MOOD_WORKING) {
-      bobY = sinf(t * 2.1f) * 2.2f;
-    } else if (mood == MOOD_ATTENTION) {
-      float pos = fmodf(t, 2.4f);
-      if (pos < 0.36f) {
-        float env = sinf((pos / 0.36f) * 3.14159f);
-        rattleX = sinf(pos * 42.0f) * env * 3.8f;
-      }
-    } else if (mood == MOOD_DONE) {
-      bobY = sinf(t * 2.3f) * 2.6f;
+    bool active = (count > 0);
+    float rad = active ? (baseR * (1.0f + 0.065f * pulse)) : baseR;
+
+    if (active) {
+      int glowR = (int)(rad * 2.0f + pulse * 3.5f);
+      float glowPower = 0.34f + 0.34f * pulse;
+      drawRadialGlow(cx, cy, glowR, r, g, b, glowPower);
     }
 
-    float cx = 120.0f + rattleX;
-    float baseY = 232.0f + bobY + (1.0f - cupScale) * 14.0f;
-    float topW = 16.5f * u;
-    float botW = 11.6f * u;
-    float bodyH = 15.6f * u;
-    float rimY = baseY - bodyH;
-    float lidTopY = rimY - 2.6f * u;
+    int bound = (int)ceilf(rad + 2.0f);
+    int x0 = max(0, cx - bound);
+    int x1 = min(SCREEN_W - 1, cx + bound);
+    int y0 = max(0, cy - bound);
+    int y1 = min(SCREEN_H - 1, cy + bound);
 
-    // Ground contact shadow + minimalist hairline
-    canvas_.fillEllipse((int)cx, 245, (int)(botW * 0.68f), 7, rgb565(12, 14, 22));
-    uint8_t gl = (uint8_t)((mood == MOOD_IDLE ? 48 : 88) * cupAlpha);
-    canvas_.drawFastHLine((int)(cx - botW * 0.72f), (int)(baseY + 5), (int)(botW * 1.44f), rgb565(gl, gl, gl));
+    uint16_t fillCol = rgb565(r, g, b);
+    uint16_t ringCol = active
+      ? rgb565((uint8_t)min(255, (int)r + 135), (uint8_t)min(255, (int)g + 135), (uint8_t)min(255, (int)b + 135))
+      : rgb565((uint8_t)min(255, (int)r * 45 / 100 + 82), (uint8_t)min(255, (int)g * 45 / 100 + 86), (uint8_t)min(255, (int)b * 45 / 100 + 98));
 
-    float idleDim = (mood == MOOD_IDLE) ? (0.62f + 0.06f * (0.5f + 0.5f * sinf(t * 0.8f))) : 1.0f;
-    float sy0 = rimY + 4.4f * u;
-    float sy1 = baseY - 3.0f * u;
+    float innerRingR = active ? (rad - 1.7f) : (rad - 1.15f);
+    float innerSq = (innerRingR - 1.0f) * (innerRingR - 1.0f);
+    float outerSq = (rad + 1.0f) * (rad + 1.0f);
 
-    // Semantic deep-espresso sleeve RGB
-    uint8_t slR0 = 84, slG0 = 71, slB0 = 61;
-    uint8_t slR1 = 56, slG1 = 48, slB1 = 41;
-    if (mood == MOOD_IDLE) {
-      slR0 = 66; slG0 = 66; slB0 = 70;
-      slR1 = 44; slG1 = 44; slB1 = 48;
-    } else if (mood == MOOD_ATTENTION) {
-      slR0 = 96; slG0 = 54; slB0 = 60;
-      slR1 = 66; slG1 = 38; slB1 = 44;
-    } else if (mood == MOOD_DONE) {
-      slR0 = 90; slG0 = 80; slB0 = 64;
-      slR1 = 60; slG1 = 54; slB1 = 44;
-    }
+    for (int py = y0; py <= y1; py++) {
+      float dy = (float)(py - cy);
+      float dy2 = dy * dy;
+      uint16_t* row = fb + py * SCREEN_W;
+      for (int px = x0; px <= x1; px++) {
+        float dx = (float)(px - cx);
+        float d2 = dx * dx + dy2;
+        if (d2 >= outerSq) continue;
 
-    // Done champagne shimmer sweep calculation
-    bool hasShimmer = false;
-    float shimBandX = 0.0f;
-    float shimAlpha = 0.0f;
-    if (mood == MOOD_DONE) {
-      float per = fmodf(t, 8.5f);
-      float sp = -1.0f;
-      if (doneAge >= 0.0f && doneAge < 1.15f) sp = doneAge / 1.15f;
-      else if (per < 1.05f) sp = per / 1.05f;
-      if (sp >= 0.0f && sp <= 1.0f) {
-        hasShimmer = true;
-        shimBandX = (cx - topW * 0.9f) + zhiSmooth(sp) * (topW * 1.8f);
-        shimAlpha = 0.42f * sinf(sp * 3.14159f) * cupAlpha;
-      }
-    }
-
-    // Scanline-render tapered pure-white paper cup + wrapped espresso sleeve directly to PSRAM fb
-    int yStart = max(0, (int)ceilf(rimY + 1.8f * u));
-    int yEnd = min(SCREEN_H - 1, (int)floorf(baseY));
-    uint8_t a8 = (uint8_t)(constrain(cupAlpha, 0.0f, 1.0f) * 255.0f);
-    for (int y = yStart; y <= yEnd; y++) {
-      float fy = (float)(y - yStart) / max(1.0f, (float)(yEnd - yStart));
-      float halfW = (topW + (botW - topW) * fy) * 0.5f;
-      int x0 = max(0, (int)floorf(cx - halfW));
-      int x1 = min(SCREEN_W - 1, (int)ceilf(cx + halfW));
-      bool inSleeve = (y >= (int)sy0 && y <= (int)sy1);
-      bool isSleeveRim = (y == (int)sy0 || y == (int)sy0 + 1);
-      uint16_t* row = fb + y * SCREEN_W;
-      for (int x = x0; x <= x1; x++) {
-        float fx = constrain((x - (cx - halfW)) / max(1.0f, halfW * 2.0f), 0.0f, 1.0f);
-        uint8_t r, g, b;
-        if (inSleeve) {
-          r = (uint8_t)(slR0 + (slR1 - slR0) * fx);
-          g = (uint8_t)(slG0 + (slG1 - slG0) * fx);
-          b = (uint8_t)(slB0 + (slB1 - slB0) * fx);
-          if (isSleeveRim) {
-            r = min<int>(255, r + 26);
-            g = min<int>(255, g + 26);
-            b = min<int>(255, b + 26);
-          }
-        } else {
-          // Pure white specialty paper cup with subtle cylindrical shading & left highlight
-          float shade = (1.0f - 0.14f * fx) * idleDim;
-          if (fx > 0.14f && fx < 0.27f && mood != MOOD_IDLE) {
-            shade = min(1.0f, shade + 0.08f);
-          }
-          r = (uint8_t)(252 * shade);
-          g = (uint8_t)(252 * shade);
-          b = (uint8_t)(250 * shade);
+        uint16_t bg = __builtin_bswap16(row[px]);
+        if (d2 <= innerSq) {
+          row[px] = active ? __builtin_bswap16(fillCol) : __builtin_bswap16(blend565(bg, fillCol, 72));
+          continue;
         }
-        if (hasShimmer) {
-          float diagX = shimBandX - (fy - 0.5f) * 26.0f;
-          float d = fabsf((float)x - diagX);
-          if (d < 14.0f) {
-            float k = (1.0f - d / 14.0f) * shimAlpha;
-            r = (uint8_t)min<float>(255.0f, r + (255.0f - r) * k);
-            g = (uint8_t)min<float>(255.0f, g + (246.0f - g) * k);
-            b = (uint8_t)min<float>(255.0f, b + (212.0f - b) * k);
-          }
+
+        float d = sqrtf(d2);
+        float cov = constrain(rad + 0.5f - d, 0.0f, 1.0f);
+        if (cov <= 0.01f) continue;
+
+        uint16_t col = active
+          ? blend565(bg, fillCol, (uint8_t)(255.0f * cov))
+          : blend565(bg, fillCol, (uint8_t)(72.0f * cov));
+
+        if (d >= innerRingR) {
+          float ringCov = cov * constrain((d - innerRingR) / 0.9f, 0.0f, 1.0f);
+          uint8_t ra = active ? (uint8_t)(210.0f * ringCov) : (uint8_t)(96.0f * ringCov);
+          col = blend565(col, ringCol, ra);
         }
-        uint16_t fg = rgb565(r, g, b);
-        if (a8 >= 250) {
-          row[x] = __builtin_bswap16(fg);
-        } else {
-          uint16_t bg = __builtin_bswap16(row[x]);
-          row[x] = __builtin_bswap16(blend565(bg, fg, a8));
-        }
+        row[px] = __builtin_bswap16(col);
       }
     }
 
-    // Center live semantic status dot on the dark sleeve
-    int badgeY = (int)((sy0 + sy1) * 0.5f);
-    float bp = (mood == MOOD_WORKING || mood == MOOD_ATTENTION)
-             ? (1.0f + 0.12f * sinf(t * (mood == MOOD_ATTENTION ? 5.2f : 3.0f))) : 1.0f;
-    int br = max(3, (int)roundf(1.65f * u * bp));
-    uint8_t dr = 110, dg = 115, db = 122;
-    if (mood == MOOD_WORKING)        { dr = 250; dg = 199; db = 112; }
-    else if (mood == MOOD_ATTENTION) { dr = 255; dg = 92;  db = 98;  }
-    else if (mood == MOOD_DONE)      { dr = 72;  dg = 235; db = 158; }
-    if (mood != MOOD_IDLE) {
-      canvas_.fillCircle((int)cx, badgeY, (int)(br * 1.85f),
-                         rgb565((uint8_t)(dr * 0.34f * cupAlpha), (uint8_t)(dg * 0.34f * cupAlpha), (uint8_t)(db * 0.34f * cupAlpha)));
-    }
-    canvas_.fillCircle((int)cx, badgeY, br,
-                       rgb565((uint8_t)(dr * cupAlpha), (uint8_t)(dg * cupAlpha), (uint8_t)(db * cupAlpha)));
-
-    // 2-tier pure white overhanging sip lid
-    uint8_t l1 = (uint8_t)(250 * idleDim * cupAlpha);
-    uint8_t l2 = (uint8_t)(234 * idleDim * cupAlpha);
-    int lbW = (int)(topW + 2.8f * u);
-    int lbH = max(4, (int)(2.2f * u));
-    int ltW = (int)(topW - 0.6f * u);
-    int ltH = max(4, (int)(2.1f * u));
-    canvas_.fillRoundRect((int)(cx - lbW * 0.5f), (int)(rimY + 0.2f * u), lbW, lbH, max(2, (int)(0.9f * u)), rgb565(l2, l2, l2));
-    canvas_.fillRoundRect((int)(cx - ltW * 0.5f), (int)lidTopY, ltW, ltH, max(2, (int)(0.85f * u)), rgb565(l1, l1, l1));
-    canvas_.drawFastHLine((int)(cx - topW * 0.5f), (int)(rimY + 2.5f * u), (int)topW, rgb565(45, 45, 50));
-
-    // Mood-specific steam & accents above the white lid
-    if (mood == MOOD_WORKING) {
-      for (int idx = 0; idx < 3; idx++) {
-        float ox = (idx - 1) * 4.2f * u;
-        float ph = t * 2.4f + idx * 1.15f;
-        float rise = fmodf(t * 0.48f + idx * 0.333f, 1.0f);
-        float y0 = lidTopY - 5.0f - rise * 10.0f;
-        float ch = (26.0f + (idx == 1 ? 8.0f : 0.0f)) * cupScale;
-        float bell = powf(sinf(rise * 3.14159f), 1.35f) * 0.82f * cupAlpha;
-        drawZhiSteamCurl(cx + ox, y0, ch, ph, 255, 255, 255, bell);
-      }
-    } else if (mood == MOOD_ATTENTION) {
-      drawZhiSteamCurl(cx - 5.0f, lidTopY - 5.0f, 30.0f * cupScale, t * 3.6f, 255, 192, 188, 0.68f * cupAlpha);
-      int dx = (int)(cx + topW * 0.54f);
-      int dy = (int)(lidTopY - 8.0f);
-      float bc = fmodf(t, 1.65f) / 1.65f;
-      float pb = (bc < 0.22f) ? sinf((bc / 0.22f) * 3.14159f) * 0.18f
-               : (bc >= 0.28f && bc < 0.48f ? sinf(((bc - 0.28f) / 0.20f) * 3.14159f) * 0.11f : 0.0f);
-      int rDot = (int)(10.5f * cupScale * (1.0f + pb));
-      int rRing = (int)(rDot * (1.0f + bc * 2.0f));
-      float rAlpha = powf(max(0.0f, 1.0f - bc), 1.85f) * 0.58f * cupAlpha;
-      if (rAlpha > 0.05f) {
-        canvas_.drawCircle(dx, dy, rRing, rgb565((uint8_t)(255 * rAlpha), (uint8_t)(86 * rAlpha), (uint8_t)(92 * rAlpha)));
-      }
-      canvas_.fillCircle(dx, dy, (int)(rDot * 1.55f), rgb565((uint8_t)(85 * cupAlpha), (uint8_t)(22 * cupAlpha), (uint8_t)(26 * cupAlpha)));
-      canvas_.fillCircle(dx, dy, rDot, rgb565((uint8_t)(255 * cupAlpha), (uint8_t)(76 * cupAlpha), (uint8_t)(84 * cupAlpha)));
-    } else if (mood == MOOD_DONE) {
-      drawZhiSteamCurl(cx - 10.0f, lidTopY - 5.0f, 26.0f * cupScale, t * 2.1f, 255, 255, 255, 0.62f * cupAlpha);
-      drawZhiSteamCurl(cx + 10.0f, lidTopY - 5.0f, 26.0f * cupScale, t * 2.1f + 1.3f, 255, 255, 255, 0.62f * cupAlpha);
-      int r1 = (int)((7.0f + 2.5f * sinf(t * 4.0f)) * cupScale);
-      int r2 = (int)((6.5f + 2.5f * sinf(t * 4.0f + 1.4f)) * cupScale);
-      drawZhiMiniStar((int)(cx - 38 * cupScale), (int)(lidTopY - 12), r1, rgb565((uint8_t)(255 * cupAlpha), (uint8_t)(224 * cupAlpha), (uint8_t)(122 * cupAlpha)));
-      drawZhiMiniStar((int)(cx + 40 * cupScale), (int)(lidTopY - 18), r2, rgb565((uint8_t)(82 * cupAlpha), (uint8_t)(232 * cupAlpha), (uint8_t)(164 * cupAlpha)));
+    if (active) {
+      uint16_t numCol = whiteText ? TFT_WHITE : rgb565(10, 14, 18);
+      blitNumberInsideBulb(count, cx, cy, numCol);
     }
   }
 
-  void drawZhiIsleSilverCoffeeStage(const SkinSprites& sprites, MoodId mood, float t,
-                                    float pokeAge, float moodCameoAge, float doneAge) {
-    // Evaluate in-place Easter Egg cameo (1..7 = coffeeSip, thinking, pourOver, coding, music, stretch, nap)
-    float cameoAlpha = 0.0f;
-    float cameoEntry = 0.0f;
-    float cameoExit = 0.0f;
-    float cameoProg = 0.0f;
-    uint8_t cameoSlot = 1; // 1..7
+  void blitNumberInsideBulb(uint16_t count, int cx, int cy, uint16_t fgColor) {
+    char buf[8];
+    if (count > 99) count = 99;
+    snprintf(buf, sizeof(buf), "%u", (unsigned)count);
+    int len = (int)strlen(buf);
+    if (len == 0) return;
 
-    auto tryWindow = [&](float age, float dur, float fadeIn, float fadeOut, uint8_t slot) -> bool {
-      if (!(age >= 0.0f && age < dur)) return false;
-      float entry = min(1.0f, age / max(0.01f, fadeIn));
-      float exit = (age > dur - fadeOut) ? min(1.0f, max(0.0f, (age - (dur - fadeOut)) / max(0.01f, fadeOut))) : 0.0f;
-      float a = (age < fadeIn) ? zhiSmooth(entry) : (exit > 0.0f ? 1.0f - zhiSmooth(exit) : 1.0f);
-      if (a <= 0.01f) return false;
-      cameoAlpha = a; cameoEntry = entry; cameoExit = exit;
-      cameoProg = constrain(age / dur, 0.0f, 0.999f);
-      cameoSlot = slot;
-      return true;
-    };
-
-    bool active = tryWindow(pokeAge, 4.2f, 0.30f, 0.46f, (zhiPokeSlot_ >= 1 && zhiPokeSlot_ <= 7) ? zhiPokeSlot_ : 1);
-    if (!active) {
-      uint8_t mSlot = (mood == MOOD_ATTENTION) ? 2 : (mood == MOOD_DONE ? 1 : (mood == MOOD_WORKING ? 3 : 7));
-      active = tryWindow(moodCameoAge, 3.8f, 0.32f, 0.48f, mSlot);
+    int totalW = 0;
+    int maxH = 0;
+    const int kerning = -1;
+    for (int i = 0; i < len; i++) {
+      int d = buf[i] - '0';
+      if (d < 0 || d > 9) continue;
+      const DecodedLabel& gl = gAssets.getLabel((LabelId)(LBL_DIGIT_0 + d));
+      if (!gl.valid()) continue;
+      totalW += gl.w + (i > 0 ? kerning : 0);
+      if (gl.h > maxH) maxH = gl.h;
     }
-    if (!active) {
-      const float cycle = 36.0f;
-      const float win = 5.5f;
-      float c = fmodf(t, cycle);
-      if (c >= cycle - win) {
-        int ci = ((int)(t / cycle)) & 0x7FFF;
-        uint8_t autoSlot = 1;
-        if (mood == MOOD_ATTENTION) autoSlot = 2;
-        else if (mood == MOOD_WORKING) { static const uint8_t w[3] = {3, 4, 2}; autoSlot = w[ci % 3]; }
-        else if (mood == MOOD_IDLE)    { static const uint8_t id[4] = {7, 5, 6, 1}; autoSlot = id[ci % 4]; }
-        else                           { static const uint8_t dn[3] = {1, 6, 5}; autoSlot = dn[ci % 3]; }
-        active = tryWindow(c - (cycle - win), win, 0.38f, 0.48f, autoSlot);
-      }
-    }
+    if (totalW <= 0) return;
 
-    // 1. Default Pure-White Specialty Take-Away Coffee Cup (retreats gently during cameo)
-    float cupAlpha = max(0.0f, 1.0f - cameoAlpha * 1.25f);
-    if (cupAlpha > 0.03f) {
-      drawZhiArtisanCoffeeCup(mood, t, doneAge, 1.0f - cameoAlpha * 0.18f, cupAlpha);
-    }
-
-    // 2. In-Box 7-Action Hand-Drawn Cameo Character (strictly centered, never runs off!)
-    if (cameoAlpha > 0.03f) {
-      const DecodedSprite* seq = sprites.dance;
-      switch (cameoSlot) {
-        case 1: seq = sprites.dance;   break;
-        case 2: seq = sprites.think;   break;
-        case 3: seq = sprites.pour;    break;
-        case 4: seq = sprites.code;    break;
-        case 5: seq = sprites.music;   break;
-        case 6: seq = sprites.stretch; break;
-        default: seq = sprites.nap;    break;
-      }
-      int fIdx = (cameoProg < 0.24f) ? 0 : (cameoProg < 0.50f) ? 1 : (cameoProg < 0.76f) ? 2 : 3;
-      const DecodedSprite* sp = seq[fIdx].valid() ? &seq[fIdx] : &sprites.done;
-
-      float popScale = zhiSpringScale(cameoEntry) * (1.0f - 0.14f * zhiSmooth(cameoExit));
-      float breathe = sinf(t * 3.0f) * 0.02f;
-      float liftY = (fIdx == 2 ? -6.0f : -2.0f) + (1.0f - zhiSmooth(cameoEntry)) * 12.0f + zhiSmooth(cameoExit) * 10.0f;
-
-      canvas_.fillEllipse(120, 245, (int)(44 * popScale), 7, rgb565(12, 14, 22));
-      if (sp && sp->valid()) {
-        blitSpriteA8Scaled(*sp, 120.0f, 247.0f + liftY,
-                           popScale * (1.0f - breathe), popScale * (1.0f + breathe),
-                           false, (uint8_t)(cameoAlpha * 255.0f));
-      }
+    int curX = cx - totalW / 2;
+    int topY = cy - maxH / 2;
+    for (int i = 0; i < len; i++) {
+      int d = buf[i] - '0';
+      if (d < 0 || d > 9) continue;
+      LabelId id = (LabelId)(LBL_DIGIT_0 + d);
+      const DecodedLabel& gl = gAssets.getLabel(id);
+      if (!gl.valid()) continue;
+      blitLabelA8(id, curX, topY, fgColor, false);
+      curX += gl.w + kerning;
     }
   }
 
@@ -944,353 +786,348 @@ private:
     }
   }
 
-  void drawWorkingEnergyWave(float t, const SkinMeta& skin) {
-    const int bx = 42, by = 259, bw = 156, bh = 3;
-    canvas_.fillRoundRect(bx, by, bw, bh, 1, rgb565(22, 28, 42));
-    float pos = 0.5f + 0.5f * sinf(t * 2.5f);
-    int segW = 54;
-    int segX = bx + (int)(pos * (bw - segW));
-    canvas_.fillRoundRect(segX, by, segW, bh, 1, rgb565(skin.r, skin.g, skin.b));
-    canvas_.fillRoundRect(segX + 14, by, segW - 28, bh, 1, rgb565(255, 224, 118));
-  }
+  void blitMiniSpriteClipped(const DecodedSprite& sp, int dstX, int dstY,
+                             int clipX0, int clipY0, int clipX1, int clipY1) {
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (!fb || !sp.valid()) return;
 
-  void drawPerimeterAmbilight(MoodId mood, const SkinMeta& skin, float t, float breath) {
-    // Subtle rounded ambient rim hugging the 240x320 screen edge (pairs beautifully with 3D-printed case!)
-    if (mood == MOOD_ATTENTION) {
-      float p = 0.45f + 0.55f * (0.5f + 0.5f * sinf(t * 6.2f));
-      uint16_t c1 = rgb565((uint8_t)(255 * p), (uint8_t)(58 * p), (uint8_t)(68 * p));
-      uint16_t c2 = rgb565((uint8_t)(160 * p), (uint8_t)(30 * p), (uint8_t)(38 * p));
-      uint16_t c3 = rgb565((uint8_t)(72 * p),  (uint8_t)(14 * p), (uint8_t)(18 * p));
-      canvas_.drawRoundRect(2, 2, SCREEN_W - 4, SCREEN_H - 4, 22, c1);
-      canvas_.drawRoundRect(3, 3, SCREEN_W - 6, SCREEN_H - 6, 21, c1);
-      canvas_.drawRoundRect(4, 4, SCREEN_W - 8, SCREEN_H - 8, 20, c2);
-      canvas_.drawRoundRect(5, 5, SCREEN_W - 10, SCREEN_H - 10, 19, c3);
-    } else if (mood == MOOD_WORKING) {
-      float p = 0.35f + 0.25f * breath;
-      uint16_t c = rgb565((uint8_t)(curAuraR_ * p), (uint8_t)(curAuraG_ * p), (uint8_t)(curAuraB_ * p));
-      canvas_.drawRoundRect(2, 2, SCREEN_W - 4, SCREEN_H - 4, 22, c);
-      canvas_.drawRoundRect(3, 3, SCREEN_W - 6, SCREEN_H - 6, 21, rgb565((uint8_t)(curAuraR_ * p * 0.5f), (uint8_t)(curAuraG_ * p * 0.5f), (uint8_t)(curAuraB_ * p * 0.5f)));
-    } else if (mood == MOOD_DONE) {
-      float p = 0.42f + 0.28f * breath;
-      uint16_t c = rgb565((uint8_t)(48 * p), (uint8_t)(235 * p), (uint8_t)(152 * p));
-      canvas_.drawRoundRect(2, 2, SCREEN_W - 4, SCREEN_H - 4, 22, c);
-      canvas_.drawRoundRect(3, 3, SCREEN_W - 6, SCREEN_H - 6, 21, rgb565((uint8_t)(24 * p), (uint8_t)(115 * p), (uint8_t)(76 * p)));
-    } else {
-      float p = 0.14f + 0.08f * breath;
-      uint16_t c = rgb565((uint8_t)(skin.r * p + 18), (uint8_t)(skin.g * p + 20), (uint8_t)(skin.b * p + 28));
-      canvas_.drawRoundRect(2, 2, SCREEN_W - 4, SCREEN_H - 4, 22, c);
-    }
-  }
+    int xStart = max(clipX0, dstX);
+    int yStart = max(clipY0, dstY);
+    int xEnd   = min(clipX1, dstX + (int)sp.w);
+    int yEnd   = min(clipY1, dstY + (int)sp.h);
+    if (xStart >= xEnd || yStart >= yEnd) return;
 
-  void spawnPokeBurst(float cx, float cy) {
-    int spawned = 0;
-    for (int i = 0; i < kMaxParticles && spawned < 16; i++) {
-      if (particles_[i].active) continue;
-      float ang = (spawned / 16.0f) * 6.28318f + (random(0, 20) / 100.0f);
-      float spd = 58.0f + random(0, 72);
-      particles_[i].active = true;
-      particles_[i].kind = 4; // sparkle star
-      particles_[i].x = cx;
-      particles_[i].y = cy;
-      particles_[i].vx = cosf(ang) * spd;
-      particles_[i].vy = sinf(ang) * spd - 26.0f;
-      particles_[i].life = 0.0f;
-      particles_[i].maxLife = 0.65f + random(0, 35) / 100.0f;
-      particles_[i].r = 255;
-      particles_[i].g = (spawned % 2 == 0) ? 228 : 170;
-      particles_[i].b = (spawned % 3 == 0) ? 115 : 255;
-      particles_[i].sz = 3;
-      spawned++;
-    }
-  }
-
-  void updateAndDrawParticles(MoodId mood, const SkinMeta& skin, float mascotX, float dt, float t) {
-    float spawnRate = (mood == MOOD_IDLE)      ? 0.95f
-                    : (mood == MOOD_WORKING)   ? 7.5f
-                    : (mood == MOOD_DONE)      ? 11.0f
-                    :                            3.5f;
-    particleSpawnAccum_ += dt * spawnRate;
-    while (particleSpawnAccum_ >= 1.0f) {
-      particleSpawnAccum_ -= 1.0f;
-      for (int i = 0; i < kMaxParticles; i++) {
-        if (particles_[i].active) continue;
-        Particle& p = particles_[i];
-        p.active = true;
-        p.life = 0.0f;
-        if (mood == MOOD_IDLE) {
-          p.kind = 1; // floating zZz
-          p.x = 160.0f + random(-8, 10);
-          p.y = 112.0f + random(-8, 6);
-          p.vx = 12.0f + random(0, 6);
-          p.vy = -19.0f - random(0, 8);
-          p.maxLife = 2.0f;
-          p.r = 185; p.g = 205; p.b = 248;
-          p.sz = 1;
-        } else if (mood == MOOD_WORKING) {
-          // Skin-personalized working trail emitted near mascot's feet & aura!
-          if (skin.isDuoduo) {
-            p.kind = 3; // pink hearts
-            p.r = 255; p.g = 148; p.b = 188;
-          } else if (strcmp(skin.id, "deepseekWhale") == 0) {
-            p.kind = 5; // azure water bubbles
-            p.r = 105; p.g = 195; p.b = 255;
-          } else if (strcmp(skin.id, "mochiGhost") == 0) {
-            p.kind = 4; // starlight trail
-            p.r = 186; p.g = 152; p.b = 255;
-          } else if (strcmp(skin.id, "silverCoffee") == 0) {
-            p.kind = 0; // warm golden coffee aroma sparks
-            p.r = 255; p.g = 198; p.b = 124;
-          } else {
-            p.kind = 0; // luminous code sparks
-            p.r = (random(0, 2) == 0) ? 255 : 102; p.g = 210; p.b = 255;
-          }
-          p.x = constrain(mascotX + random(-36, 37), 22.0f, 218.0f);
-          p.y = 228.0f + random(-18, 10);
-          p.vx = random(-18, 19);
-          p.vy = -34.0f - random(0, 30);
-          p.maxLife = 1.15f;
-          p.sz = 2;
-        } else if (mood == MOOD_DONE) {
-          int pick = random(0, 5);
-          p.kind = (pick == 0) ? 4 : (pick == 1 ? 6 : 2); // stars, music notes, confetti
-          p.x = 24.0f + random(0, 192);
-          p.y = (p.kind == 6) ? (180.0f + random(-30, 30)) : (56.0f + random(0, 36));
-          p.vx = random(-20, 21);
-          p.vy = (p.kind == 6) ? (-32.0f - random(0, 18)) : (30.0f + random(0, 34));
-          p.maxLife = 1.65f;
-          static const uint8_t pal[4][3] = {
-            {56, 238, 154}, {255, 210, 74}, {112, 188, 255}, {255, 118, 174}
-          };
-          int c = random(0, 4);
-          p.r = pal[c][0]; p.g = pal[c][1]; p.b = pal[c][2];
-          p.sz = 2;
+    for (int y = yStart; y < yEnd; y++) {
+      int sy = y - dstY;
+      uint16_t* dstRow = fb + y * SCREEN_W;
+      const uint8_t* srcRow = sp.data + (size_t)sy * sp.w * 3;
+      for (int x = xStart; x < xEnd; x++) {
+        int sx = x - dstX;
+        const uint8_t* p = srcRow + sx * 3;
+        uint8_t a = p[2];
+        if (a < 6) continue;
+        uint16_t fg = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+        if (a >= 250) {
+          dstRow[x] = __builtin_bswap16(fg);
         } else {
-          p.kind = 0;
-          p.x = 58.0f + random(0, 124);
-          p.y = 115.0f + random(0, 95);
-          p.vx = random(-22, 23);
-          p.vy = -26.0f - random(0, 20);
-          p.maxLife = 0.85f;
-          p.r = 255; p.g = 88; p.b = 96;
-          p.sz = 2;
+          uint16_t bg = __builtin_bswap16(dstRow[x]);
+          dstRow[x] = __builtin_bswap16(blend565(bg, fg, a));
         }
-        break;
-      }
-    }
-
-    for (int i = 0; i < kMaxParticles; i++) {
-      Particle& p = particles_[i];
-      if (!p.active) continue;
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.kind == 4) p.vy += 105.0f * dt;
-
-      float progress = p.life / p.maxLife;
-      float alpha = (progress < 0.18f) ? (progress / 0.18f) : (1.0f - (progress - 0.18f) / 0.82f);
-      alpha = constrain(alpha, 0.0f, 1.0f);
-      uint16_t col = rgb565((uint8_t)(p.r * alpha), (uint8_t)(p.g * alpha), (uint8_t)(p.b * alpha));
-      int ix = (int)p.x, iy = (int)p.y;
-      if (ix < 10 || ix > SCREEN_W - 10 || iy < 54 || iy > 258) continue;
-
-      if (p.kind == 1) {
-        canvas_.setTextColor(col);
-        canvas_.setTextSize((progress > 0.45f) ? 2 : 1);
-        canvas_.drawString((progress > 0.45f) ? "Z" : "z", ix, iy);
-        canvas_.setTextSize(1);
-      } else if (p.kind == 4) {
-        canvas_.drawFastHLine(ix - 3, iy, 7, col);
-        canvas_.drawFastVLine(ix, iy - 3, 7, col);
-        canvas_.drawPixel(ix, iy, TFT_WHITE);
-      } else if (p.kind == 2) {
-        int cw = ((int)(t * 11 + i) % 2 == 0) ? 4 : 2;
-        canvas_.fillRect(ix - cw / 2, iy - 2, cw, 4, col);
-      } else if (p.kind == 3) {
-        canvas_.fillCircle(ix - 1, iy, 1, col);
-        canvas_.fillCircle(ix + 1, iy, 1, col);
-        canvas_.drawPixel(ix, iy + 2, col);
-      } else if (p.kind == 5) {
-        canvas_.drawCircle(ix, iy, 2 + (i % 2), col);
-      } else if (p.kind == 6) {
-        // Tiny musical eighth note
-        canvas_.fillCircle(ix, iy + 2, 2, col);
-        canvas_.drawFastVLine(ix + 2, iy - 4, 6, col);
-        canvas_.drawFastHLine(ix + 2, iy - 4, 3, col);
-      } else {
-        canvas_.fillCircle(ix, iy, p.sz, col);
       }
     }
   }
 
-  void drawTopStandbyHud(const IslandState& st, MoodId mood, bool macLinked, bool isLocalDemo,
-                         uint16_t red, uint16_t yellow, uint16_t green, float t) {
-    // Row 1 (borderless): Left glowing status orb + crisp Chinese status; Right crisp StandBy clock
-    uint8_t dr = 165, dg = 175, db = 195;
-    LabelId moodLbl = LBL_MOOD_OFFLINE;
-    if (macLinked || isLocalDemo || st.skin == SKIN_SILVER_COFFEE) {
-      bool isSc = (st.skin == SKIN_SILVER_COFFEE);
-      switch (mood) {
-        case MOOD_IDLE:
-          dr = 175; dg = 188; db = 215; moodLbl = isSc ? LBL_SC_MOOD_IDLE : LBL_MOOD_IDLE; break;
-        case MOOD_WORKING:
-          dr = 252; dg = 196; db = 64;  moodLbl = isSc ? LBL_SC_MOOD_WORKING : LBL_MOOD_WORKING; break;
-        case MOOD_DONE:
-          dr = 56;  dg = 232; db = 150; moodLbl = isSc ? LBL_SC_MOOD_DONE : LBL_MOOD_DONE; break;
-        case MOOD_ATTENTION:
-          dr = 255; dg = 74;  db = 82;  moodLbl = isSc ? LBL_SC_MOOD_ATTENTION : LBL_MOOD_ATTENTION; break;
-        default: break;
-      }
-    }
+  // ============================================================================
+  // Left Column (x=10..118, y=10..230): Clock + Date + Mascot + Status Pill + Meta
+  // ============================================================================
+  void drawLeftColumn(const IslandState& st, MoodId mood, bool macLinked, bool isLocalDemo,
+                      uint16_t red, uint16_t yellow, uint16_t green,
+                      const char* redApps, const char* yellowApps, const char* greenApps,
+                      uint64_t usageTotal, uint64_t dailyBudget, int16_t codex5h,
+                      float t, uint32_t nowMs) {
+    const int lx = 10, ly = 10, lw = 108, lh = 220;
+    const int cx = lx + lw / 2; // 64
+    drawFrostedGlassPanel(lx, ly, lw, lh, 18, 44, 52, 72, 126, 232, 240, 255, 106, 42);
 
-    float orbPulse = (mood == MOOD_ATTENTION) ? (0.4f + 0.6f * (0.5f + 0.5f * sinf(t * 7.0f))) : 1.0f;
-    canvas_.fillCircle(24, 26, 8, rgb565((uint8_t)(dr * 0.25f * orbPulse), (uint8_t)(dg * 0.25f * orbPulse), (uint8_t)(db * 0.25f * orbPulse)));
-    canvas_.fillCircle(24, 26, 4, rgb565((uint8_t)(dr * orbPulse), (uint8_t)(dg * orbPulse), (uint8_t)(db * orbPulse)));
-    blitLabelA8(moodLbl, 36, 17, rgb565(dr, dg, db), false);
-
-    // Right: Crisp large digital clock (Apple StandBy aesthetic)
+    // 1. Crisp StandBy Clock centered at top (y=32)
     char timeBuf[16] = "--:--";
     getFormattedTime(st, timeBuf, sizeof(timeBuf));
     canvas_.setFont(&fonts::Font4);
-    canvas_.setTextDatum(MR_DATUM);
-    canvas_.setTextColor(rgb565(238, 242, 250));
-    canvas_.drawString(timeBuf, 224, 26);
-    canvas_.setFont(&fonts::Font0);
     canvas_.setTextDatum(MC_DATUM);
+    canvas_.setTextColor(rgb565(248, 250, 255));
+    canvas_.drawString(timeBuf, cx, 32);
 
-    // Row 2 (y=44..60): Adaptive compact traffic-light pills ONLY when counts > 0!
-    // Keeps screen ultra-clean during idle/standby, pops vibrantly when tasks are active!
-    struct Badge { uint16_t count; uint8_t r, g, b; };
-    Badge all[3] = {
-      { red,    255,  84,  92 },
-      { yellow, 252, 194,  62 },
-      { green,   56, 224, 145 },
-    };
-    int activeIdx[3];
-    int activeN = 0;
-    for (int i = 0; i < 3; i++) {
-      if (all[i].count > 0) activeIdx[activeN++] = i;
+    // 2. Link status dot + Date (y=52)
+    uint16_t dotCol = rgb565(132, 146, 170);
+    if (isLocalDemo) {
+      dotCol = rgb565(130, 186, 255);
+    } else if (st.linkSource == LINK_USB && macLinked) {
+      dotCol = rgb565(76, 228, 255);
+    } else if (macLinked) {
+      dotCol = rgb565(48, 209, 89);
+    } else if (st.netMode == NET_WIFI_OK) {
+      dotCol = rgb565(96, 165, 250);
+    } else if (st.netMode == NET_PORTAL_AP) {
+      dotCol = rgb565(255, 214, 10);
+    }
+    char dateBuf[12];
+    getFormattedDate(st, dateBuf, sizeof(dateBuf));
+    char subMeta[20];
+    snprintf(subMeta, sizeof(subMeta), "%s %s", dateBuf, st.deviceId);
+    canvas_.fillCircle(lx + 14, 53, 3, dotCol);
+    canvas_.setFont(&fonts::Font0);
+    canvas_.setTextDatum(ML_DATUM);
+    canvas_.setTextColor(rgb565(164, 176, 198));
+    canvas_.drawString(subMeta, lx + 22, 53);
+
+    // 3. Center Mascot Stage with soft mood halo (y=64..136, center (64, 102))
+    uint8_t hr = 110, hg = 148, hb = 210;
+    float haloPow = 0.16f;
+    if (mood == MOOD_ATTENTION) { hr = 255; hg = 72; hb = 64; haloPow = 0.28f; }
+    else if (mood == MOOD_WORKING) { hr = 255; hg = 200; hb = 56; haloPow = 0.22f; }
+    else if (mood == MOOD_DONE) { hr = 52; hg = 214; hb = 128; haloPow = 0.24f; }
+    drawRadialGlow(cx, 103, 36, hr, hg, hb, haloPow);
+
+    const MiniSkinSprites& mini = gAssets.getMiniSkin(st.skin);
+    const DecodedSprite* sp = &mini.idle;
+    int offY = 0;
+
+    float hopAge = (pokeHopStartMs_ > 0 && nowMs >= pokeHopStartMs_)
+                 ? ((nowMs - pokeHopStartMs_) / 1000.0f) : 99.0f;
+    if (hopAge < 0.48f && mini.done.valid()) {
+      sp = &mini.done;
+      offY = -(int)roundf(sinf((hopAge / 0.48f) * 3.14159f) * 6.0f);
+    } else if (mood == MOOD_ATTENTION) {
+      sp = mini.attention.valid() ? &mini.attention : &mini.idle;
+      float cyc = fmodf(t, 1.6f);
+      if (cyc < 0.34f) {
+        offY = -(int)roundf(sinf((cyc / 0.34f) * 3.14159f) * 4.5f);
+      }
+    } else if (mood == MOOD_WORKING) {
+      int frame = ((int)(t * 4.5f)) % 4;
+      sp = mini.action[frame].valid() ? &mini.action[frame] : &mini.working;
+      offY = -(int)roundf(fabsf(sinf(t * 4.5f)) * 2.5f);
+    } else if (mood == MOOD_DONE) {
+      int frame = ((int)(t * 4.0f)) % 4;
+      sp = mini.dance[frame].valid() ? &mini.dance[frame] : &mini.done;
+      offY = -(int)roundf(fabsf(sinf(t * 4.0f)) * 3.5f);
+    } else {
+      sp = &mini.idle;
+      offY = (sinf(t * 1.4f) > 0.35f) ? -1 : 0;
     }
 
-    if (activeN > 0) {
-      const int pillW = 46;
-      const int gap = 8;
-      int totalW = activeN * pillW + (activeN - 1) * gap;
-      int startX = (SCREEN_W - totalW) / 2;
-      const int py = 44;
+    if (sp && sp->valid()) {
+      int sx = cx - (int)sp->w / 2;
+      int sy = 103 - (int)sp->h / 2 + offY;
+      blitMiniSpriteClipped(*sp, sx, sy, lx + 4, 62, lx + lw - 4, 142);
+    }
 
+    // 4. Semantic Coffee Status Pill (x=20..108, y=147..173)
+    uint8_t pr = 56, pg = 66, pb = 88, pAlpha = 104;
+    uint8_t pRimR = 170, pRimG = 186, pRimB = 214, pRimA = 90;
+    uint16_t pDotCol = rgb565(132, 144, 168);
+    uint16_t pTxtCol = rgb565(202, 212, 232);
+    LabelId pLbl = LBL_PILL_IDLE;
+
+    if (mood == MOOD_ATTENTION) {
+      pr = 210; pg = 54; pb = 50; pAlpha = 64;
+      pRimR = 255; pRimG = 110; pRimB = 104; pRimA = 165;
+      pDotCol = rgb565(255, 76, 68);
+      pTxtCol = rgb565(255, 198, 194);
+      pLbl = LBL_PILL_ATTENTION;
+    } else if (mood == MOOD_WORKING) {
+      pr = 215; pg = 168; pb = 42; pAlpha = 56;
+      pRimR = 255; pRimG = 214; pRimB = 88; pRimA = 155;
+      pDotCol = rgb565(255, 214, 10);
+      pTxtCol = rgb565(255, 232, 140);
+      pLbl = LBL_PILL_WORKING;
+    } else if (mood == MOOD_DONE) {
+      pr = 36; pg = 184; pb = 108; pAlpha = 58;
+      pRimR = 92; pRimG = 236; pRimB = 152; pRimA = 155;
+      pDotCol = rgb565(48, 209, 89);
+      pTxtCol = rgb565(156, 246, 192);
+      pLbl = LBL_PILL_DONE;
+    }
+
+    drawFrostedGlassPanel(20, 147, 88, 26, 13, pr, pg, pb, pAlpha, pRimR, pRimG, pRimB, pRimA, pRimA / 2);
+    canvas_.fillCircle(34, 160, 3, pDotCol);
+    const DecodedLabel& pl = gAssets.getLabel(pLbl);
+    int plH = pl.valid() ? pl.h : 14;
+    blitLabelA8(pLbl, 70, 160 - plH / 2, pTxtCol, true);
+
+    // 5. Bottom area (y=181..224): Pair Code when requested/unpaired, else Active App + Codex 5h / IP
+    bool revealActive = (st.showPairCodeUntilMs > 0) && ((int32_t)(st.showPairCodeUntilMs - nowMs) > 0);
+    bool showPairCode = (!st.paired && st.linkSource != LINK_USB) || revealActive;
+
+    if (showPairCode) {
+      drawFrostedGlassPanel(16, 182, 96, 42, 12, 36, 72, 136, 158, 138, 198, 255, 165, 88);
+      blitLabelA8(LBL_PAIR_LABEL, cx, 186, rgb565(190, 224, 255), true);
       canvas_.setFont(&fonts::Font2);
-      canvas_.setTextDatum(ML_DATUM);
-      for (int k = 0; k < activeN; k++) {
-        const Badge& b = all[activeIdx[k]];
-        int px = startX + k * (pillW + gap);
-        canvas_.fillRoundRect(px, py, pillW, 20, 10, rgb565(b.r / 6, b.g / 6, b.b / 6));
-        canvas_.drawRoundRect(px, py, pillW, 20, 10, rgb565(b.r / 2, b.g / 2, b.b / 2));
-        canvas_.fillCircle(px + 11, py + 10, 4, rgb565(b.r, b.g, b.b));
-        char nb[8];
-        snprintf(nb, sizeof(nb), "%u", (unsigned)min<uint16_t>(b.count, 99));
-        canvas_.setTextColor(TFT_WHITE);
-        canvas_.drawString(nb, px + 20, py + 10);
-      }
+      canvas_.setTextDatum(MC_DATUM);
+      canvas_.setTextColor(TFT_WHITE);
+      canvas_.drawString(st.pairCode, cx, 211);
+      canvas_.setFont(&fonts::Font0);
+      return;
+    }
+
+    // Line 1 (y=194): Active task app name (red > yellow > green) or Demo/IP
+    char line1[20] = "";
+    uint16_t line1Col = rgb565(168, 180, 204);
+    if (red > 0 && redApps && redApps[0]) {
+      snprintf(line1, sizeof(line1), "%.15s", redApps);
+      line1Col = rgb565(255, 136, 130);
+    } else if (yellow > 0 && yellowApps && yellowApps[0]) {
+      snprintf(line1, sizeof(line1), "%.15s", yellowApps);
+      line1Col = rgb565(108, 168, 255);
+    } else if (green > 0 && greenApps && greenApps[0]) {
+      snprintf(line1, sizeof(line1), "%.15s", greenApps);
+      line1Col = rgb565(104, 238, 156);
+    } else if (isLocalDemo) {
+      snprintf(line1, sizeof(line1), "DEMO MODE");
+      line1Col = rgb565(138, 192, 255);
+    } else if (st.linkSource == LINK_USB && macLinked) {
+      snprintf(line1, sizeof(line1), "USB Direct");
+      line1Col = rgb565(96, 226, 255);
+    } else if (st.netMode == NET_WIFI_OK && st.ipStr[0]) {
+      snprintf(line1, sizeof(line1), "%s", st.ipStr);
+      line1Col = rgb565(154, 166, 190);
+    } else {
+      snprintf(line1, sizeof(line1), "Standby");
+    }
+
+    canvas_.setFont(&fonts::Font0);
+    canvas_.setTextDatum(MC_DATUM);
+    canvas_.setTextColor(line1Col);
+    canvas_.drawString(line1, cx, 194);
+
+    // Line 2 (y=212): Codex 5h quota > Daily Budget % > IP address
+    char line2[20] = "";
+    uint16_t line2Col = rgb565(132, 146, 172);
+    if (codex5h >= 0) {
+      snprintf(line2, sizeof(line2), "Codex 5h %d%%", (int)codex5h);
+      line2Col = (codex5h >= 80) ? rgb565(255, 184, 108) : rgb565(38, 220, 159);
+    } else if (dailyBudget > 0 && usageTotal > 0) {
+      int pct = (int)round((double)usageTotal / (double)dailyBudget * 100.0);
+      snprintf(line2, sizeof(line2), "Budget %d%%", pct);
+      line2Col = (pct >= 100) ? rgb565(255, 92, 92) : (pct >= 80 ? rgb565(255, 184, 108) : rgb565(111, 242, 178));
+    } else if (st.netMode == NET_WIFI_OK && st.ipStr[0]) {
+      snprintf(line2, sizeof(line2), "%s", st.ipStr);
+    } else {
+      snprintf(line2, sizeof(line2), "x1=Code x2=Demo");
+    }
+    canvas_.setTextColor(line2Col);
+    canvas_.drawString(line2, cx, 212);
+  }
+
+  // ============================================================================
+  // Right Top (x=126..310, y=10..82): Mac-Notch 3-Bulb Traffic-Light Capsule
+  // ============================================================================
+  void drawRightTrafficLights(uint16_t red, uint16_t yellow, uint16_t green, float t) {
+    drawFrostedGlassPanel(126, 10, 184, 72, 26, 46, 54, 74, 134, 236, 242, 255, 114, 52);
+
+    float redPulse    = 0.5f - 0.5f * cosf(t * (3.1415926f / 0.72f));
+    float yellowPulse = 0.5f - 0.5f * cosf(t * (3.1415926f / 1.35f));
+    float greenPulse  = 0.5f - 0.5f * cosf(t * (3.1415926f / 0.82f));
+
+    const int cy = 38;
+    const float baseR = 16.5f;
+
+    drawTrafficBulb(160, cy, baseR, 255,  69,  59, red,    true,  redPulse);
+    drawTrafficBulb(218, cy, baseR, 255, 214,  10, yellow, false, yellowPulse);
+    drawTrafficBulb(276, cy, baseR,  48, 209,  89, green,  false, greenPulse);
+
+    // Coffee labels tucked cleanly inside bottom of capsule (停冲 / 冲泡 / 满杯)
+    const int ly = 61;
+    blitLabelA8(LBL_ROW_ATTENTION, 160, ly, red    > 0 ? rgb565(255, 126, 120) : rgb565(128, 138, 158), true);
+    blitLabelA8(LBL_ROW_WORKING,   218, ly, yellow > 0 ? rgb565(255, 224,  96) : rgb565(128, 138, 158), true);
+    blitLabelA8(LBL_ROW_DONE,      276, ly, green  > 0 ? rgb565( 98, 236, 146) : rgb565(128, 138, 158), true);
+  }
+
+  // ============================================================================
+  // Right Bottom (x=126..310, y=90..230): Multi-Platform Brand-Logo Token Quota Card
+  // ============================================================================
+  void drawRightUsageDashboard(uint64_t totalTokens, uint32_t costCents, uint64_t dailyBudget,
+                               uint8_t appCount, const UsageAppEntry* apps) {
+    const int rx = 126, ry = 90, rw = 184, rh = 140;
+    drawFrostedGlassPanel(rx, ry, rw, rh, 18, 38, 46, 66, 144, 232, 240, 255, 106, 42);
+
+    // Header: "今日用量" (left) + Total tokens & optional $cost (right)
+    blitLabelA8(LBL_TODAY_USAGE, rx + 10, ry + 8, rgb565(180, 194, 218), false);
+
+    char totalStr[16];
+    formatTokensCompact(totalTokens, totalStr, sizeof(totalStr));
+    char rightHdr[24];
+    if (costCents >= 100) {
+      snprintf(rightHdr, sizeof(rightHdr), "%s $%u", totalStr, (unsigned)((costCents + 50) / 100));
+    } else {
+      snprintf(rightHdr, sizeof(rightHdr), "%s", totalStr);
+    }
+    canvas_.setFont(&fonts::Font2);
+    canvas_.setTextDatum(MR_DATUM);
+    canvas_.setTextColor(totalTokens > 0 ? TFT_WHITE : rgb565(132, 146, 170));
+    canvas_.drawString(rightHdr, rx + rw - 10, ry + 15);
+
+    // Wide company-brand stacked usage bar (x=136..300, w=164, y=120..128)
+    drawStackedBrandUsageBar(rx + 10, ry + 30, rw - 20, 8, totalTokens, dailyBudget, appCount, apps);
+
+    // Top 4 platform breakdown rows with official company logo marks & brand progress bars
+    if (totalTokens == 0 || appCount == 0) {
+      blitLabelA8(LBL_WAITING_USAGE, rx + rw / 2, ry + 78, rgb565(130, 142, 166), true);
       canvas_.setFont(&fonts::Font0);
       canvas_.setTextDatum(MC_DATUM);
-    } else {
-      // Ultra-minimal breathing hairline accent under top HUD when zen/idle
-      canvas_.drawFastHLine(24, 46, 192, rgb565(26, 30, 42));
-    }
-  }
-
-  void drawBottomMiniDock(const IslandState& st, MoodId mood, bool macLinked, bool isLocalDemo, uint32_t nowMs) {
-    // Sleek compact floating glass capsule at y=272..306 (14px margin for 3D-printed case!)
-    const int dx = 16, dy = 272, dw = 208, dh = 34, dr = 17;
-    const SkinMeta& skin = kSkins[st.skin];
-
-    canvas_.fillRoundRect(dx, dy, dw, dh, dr, rgb565(12, 14, 20));
-    uint16_t rim = (mood == MOOD_ATTENTION) ? rgb565(185, 58, 66)
-                 : (mood == MOOD_DONE)      ? rgb565(42, 155, 104)
-                 : (mood == MOOD_WORKING)   ? rgb565(56, 112, 192)
-                 :                            rgb565(38, 44, 60);
-    canvas_.drawRoundRect(dx, dy, dw, dh, dr, rim);
-
-    // Left: skin color dot + razor-sharp Chinese skin name
-    canvas_.fillCircle(dx + 16, dy + dh / 2, 4, rgb565(skin.r, skin.g, skin.b));
-    const DecodedLabel& skLbl = gAssets.getLabel((LabelId)(LBL_SKIN_0 + st.skin));
-    int lblY = dy + (dh - (skLbl.valid() ? skLbl.h : 18)) / 2;
-    blitLabelA8((LabelId)(LBL_SKIN_0 + st.skin), dx + 26, lblY, rgb565(242, 246, 252), false);
-
-    // Right info text (active AI app / IP banner / PREVIEW / date) + WiFi/USB icon
-    char infoBuf[28];
-    bool showIpBanner = (st.netMode == NET_WIFI_OK && st.wifiConnectedAtMs > 0 &&
-                         (nowMs - st.wifiConnectedAtMs) < 12000UL);
-    if (showIpBanner) {
-      snprintf(infoBuf, sizeof(infoBuf), "%s", st.ipStr);
-    } else if (macLinked && st.activeApp[0] != '\0') {
-      snprintf(infoBuf, sizeof(infoBuf), "%.11s", st.activeApp);
-    } else if (isLocalDemo) {
-      snprintf(infoBuf, sizeof(infoBuf), "PREVIEW");
-    } else if (st.netMode == NET_WIFI_OK) {
-      getFormattedDate(st, infoBuf, sizeof(infoBuf));
-    } else if (st.netMode == NET_PORTAL_AP) {
-      snprintf(infoBuf, sizeof(infoBuf), "AP MODE");
-    } else {
-      snprintf(infoBuf, sizeof(infoBuf), "WiFi...");
+      canvas_.setTextColor(rgb565(100, 114, 138));
+      canvas_.drawString("Mac Auto-Sync / x2=Demo", rx + rw / 2, ry + 102);
+      return;
     }
 
-    canvas_.setFont(&fonts::Font2);
-    canvas_.setTextDatum(MR_DATUM);
-    canvas_.setTextColor(showIpBanner ? rgb565(96, 198, 255) : rgb565(146, 156, 180));
-    canvas_.drawString(infoBuf, dx + dw - 30, dy + dh / 2 + 1);
+    uint8_t n = min<uint8_t>(4, appCount);
     canvas_.setFont(&fonts::Font0);
-    canvas_.setTextDatum(MC_DATUM);
+    for (uint8_t i = 0; i < n; i++) {
+      int rowY = ry + 54 + i * 22; // 144, 166, 188, 210
+      BrandId bk = apps[i].brand;
+      const BrandMeta& bm = kBrands[(bk < BRAND_COUNT) ? bk : BRAND_GEMINI];
 
-    // Far-right crisp connection icon
-    int ix = dx + dw - 16;
-    int iy = dy + dh / 2 + 4;
-    if (st.linkSource == LINK_USB && macLinked) {
-      canvas_.fillCircle(ix, dy + dh / 2, 4, rgb565(76, 224, 255));
-    } else if (st.netMode == NET_WIFI_OK) {
-      uint16_t wc = macLinked ? rgb565(56, 226, 146) : rgb565(104, 158, 245);
-      canvas_.fillCircle(ix, iy, 2, wc);
-      canvas_.drawArc(ix, iy, 6, 5, 225, 315, wc);
-      canvas_.drawArc(ix, iy, 9, 8, 225, 315, wc);
-    } else if (st.netMode == NET_PORTAL_AP) {
-      canvas_.fillCircle(ix, dy + dh / 2, 4, rgb565(96, 175, 255));
-    } else {
-      canvas_.fillCircle(ix, dy + dh / 2, 3, rgb565(252, 194, 62));
+      // 1. Company logo icon (11x11 at x=141)
+      drawBrandLogoIcon(bk, rx + 15, rowY);
+
+      // 2. Platform short name (x=151)
+      if (bk == BRAND_QWEN && gAssets.getLabel(LBL_BRAND_QWEN).valid()) {
+        const DecodedLabel& ql = gAssets.getLabel(LBL_BRAND_QWEN);
+        blitLabelA8(LBL_BRAND_QWEN, rx + 25, rowY - ql.h / 2, rgb565(240, 244, 252), false);
+      } else {
+        canvas_.setTextDatum(ML_DATUM);
+        canvas_.setTextColor(rgb565(240, 244, 252));
+        canvas_.drawString(bm.shortName, rx + 25, rowY + 1);
+      }
+
+      // 3. Individual company-gradient progress bar (x=193..239, w=46, h=5)
+      float frac = (totalTokens > 0) ? (float)((double)apps[i].tokens / (double)totalTokens) : 0.0f;
+      drawBrandProgressBar(rx + 67, rowY - 2, 46, 5, max(0.08f, frac), bk);
+
+      // 4. Right-aligned "101M 72%" in company brand text tint (x=300)
+      char tokStr[12];
+      formatTokensCompact(apps[i].tokens, tokStr, sizeof(tokStr));
+      char valStr[20];
+      snprintf(valStr, sizeof(valStr), "%s %u%%", tokStr, (unsigned)apps[i].pct);
+      canvas_.setTextDatum(MR_DATUM);
+      canvas_.setTextColor(rgb565(bm.tr, bm.tg, bm.tb));
+      canvas_.drawString(valStr, rx + rw - 10, rowY + 1);
     }
+    canvas_.setTextDatum(MC_DATUM);
   }
 
+  // Landscape 320x240 WiFi Setup QR Portal Screen
   void renderPortalScreen(const IslandState& st, uint32_t nowMs) {
-    float t = nowMs / 1000.0f;
-    canvas_.fillScreen(0x0000);
-    drawAmbientGlow(120, 145, 72, 155, 255, 0.24f + 0.08f * sinf(t * 2.0f));
-    drawPerimeterAmbilight(MOOD_WORKING, kSkins[SKIN_MOCHI_GHOST], t, 0.5f);
+    (void)st; (void)nowMs;
+    uint16_t* fb = (uint16_t*)canvas_.getBuffer();
+    if (fb && bgBuf_) {
+      memcpy(fb, bgBuf_, (size_t)SCREEN_W * SCREEN_H * 2);
+    } else {
+      canvas_.fillScreen(rgb565(24, 30, 44));
+    }
 
-    // Crisp title
-    blitLabelA8(LBL_PORTAL_TITLE, 120, 22, TFT_WHITE, true);
-
-    // Larger, high-contrast QR Code card with generous pure-white quiet zone
-    const int qrCard = 166;
-    const int qx = (SCREEN_W - qrCard) / 2;
-    const int qy = 56;
+    // Left: Large crisp QR card (164x164)
+    const int qrCard = 164;
+    const int qx = 16;
+    const int qy = (SCREEN_H - qrCard) / 2;
     canvas_.fillRoundRect(qx, qy, qrCard, qrCard, 14, TFT_WHITE);
-    canvas_.qrcode("WIFI:T:nopass;S:" AP_SSID ";;", qx + 12, qy + 12, qrCard - 24, 3, true);
+    canvas_.qrcode("WIFI:T:nopass;S:" AP_SSID ";;", qx + 10, qy + 10, qrCard - 20, 3, true);
 
-    // Clear bottom instructions (supports both System Camera scan AND manual WiFi join)
-    canvas_.fillRoundRect(16, 234, 208, 72, 14, rgb565(18, 22, 32));
-    canvas_.drawRoundRect(16, 234, 208, 72, 14, rgb565(46, 56, 78));
-    blitLabelA8(LBL_PORTAL_HINT, 120, 243, rgb565(132, 202, 255), true);
+    // Right: Frosted instructions card
+    drawFrostedGlassPanel(190, 28, 118, 184, 16, 40, 48, 68, 138, 226, 234, 252, 102, 44);
+    blitLabelA8(LBL_PORTAL_TITLE, 249, 44, TFT_WHITE, true);
+    blitLabelA8(LBL_PORTAL_HINT, 249, 76, rgb565(174, 216, 255), true);
 
-    canvas_.setFont(&fonts::Font2);
-    canvas_.setTextDatum(MC_DATUM);
-    canvas_.setTextColor(TFT_WHITE);
-    canvas_.drawString("WiFi: " AP_SSID, 120, 271);
-    canvas_.setTextColor(rgb565(146, 158, 180));
-    canvas_.drawString("192.168.4.1  |  BOOT=Demo", 120, 291);
     canvas_.setFont(&fonts::Font0);
+    canvas_.setTextDatum(MC_DATUM);
+    canvas_.setTextColor(rgb565(180, 194, 218));
+    canvas_.drawString("WiFi SSID:", 249, 106);
+    canvas_.setTextColor(TFT_WHITE);
+    canvas_.drawString(AP_SSID, 249, 122);
+    canvas_.setTextColor(rgb565(130, 200, 255));
+    canvas_.drawString("192.168.4.1", 249, 150);
+    canvas_.setTextColor(rgb565(142, 156, 182));
+    canvas_.drawString("BOOT = Back", 249, 186);
   }
 
   void getFormattedTime(const IslandState& st, char* buf, size_t len) {
@@ -1324,7 +1161,7 @@ private:
         return;
       }
     }
-    snprintf(buf, len, "ainotch.local");
+    snprintf(buf, len, "--/--");
   }
 };
 

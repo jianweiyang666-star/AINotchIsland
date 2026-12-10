@@ -22,23 +22,15 @@ struct DecodedLabel {
   bool valid() const { return alpha != nullptr && w > 0 && h > 0; }
 };
 
-struct SkinSprites {
+// Lightweight 54x54 Lanczos mini-mascot sprites for top-right corner accent (~100KB/skin in PSRAM)
+struct MiniSkinSprites {
   bool loaded = false;
   DecodedSprite idle;
   DecodedSprite working;
   DecodedSprite attention;
   DecodedSprite done;
-  // For regular 4 action skins: run[0..3], dance[0..3]
-  // For Duoduo: run[0]=run, run[1]=jump, run[2]=lick, run[3]=cute
-  // For SilverCoffee (智屿): dance[0..3] (coffeeSip) + think/pour/code/nap/music/stretch[0..3]
-  DecodedSprite run[4];
+  DecodedSprite action[4];
   DecodedSprite dance[4];
-  DecodedSprite think[4];
-  DecodedSprite pour[4];
-  DecodedSprite code[4];
-  DecodedSprite nap[4];
-  DecodedSprite music[4];
-  DecodedSprite stretch[4];
 };
 
 enum LabelId : uint8_t {
@@ -57,10 +49,34 @@ enum LabelId : uint8_t {
   LBL_SC_MOOD_WORKING,
   LBL_SC_MOOD_DONE,
   LBL_SC_MOOD_ATTENTION,
+  LBL_ROW_ATTENTION,
+  LBL_ROW_WORKING,
+  LBL_ROW_DONE,
+  LBL_ROW_NONE,
+  LBL_ROW_NONE_WORK,
+  LBL_ROW_NONE_DONE,
+  LBL_PAIR_LABEL,
   LBL_PORTAL_TITLE,
   LBL_PORTAL_HINT,
   LBL_WIFI_CONNECTING,
   LBL_BRAND_TITLE,
+  LBL_DIGIT_0,
+  LBL_DIGIT_1,
+  LBL_DIGIT_2,
+  LBL_DIGIT_3,
+  LBL_DIGIT_4,
+  LBL_DIGIT_5,
+  LBL_DIGIT_6,
+  LBL_DIGIT_7,
+  LBL_DIGIT_8,
+  LBL_DIGIT_9,
+  LBL_TODAY_USAGE,
+  LBL_WAITING_USAGE,
+  LBL_BRAND_QWEN,
+  LBL_PILL_IDLE,
+  LBL_PILL_WORKING,
+  LBL_PILL_DONE,
+  LBL_PILL_ATTENTION,
   LBL_COUNT
 };
 
@@ -80,10 +96,34 @@ static const char* kLabelFiles[LBL_COUNT] = {
   "/labels/sc_mood_working.a8",
   "/labels/sc_mood_done.a8",
   "/labels/sc_mood_attention.a8",
+  "/labels/row_attention.a8",
+  "/labels/row_working.a8",
+  "/labels/row_done.a8",
+  "/labels/row_none.a8",
+  "/labels/row_none_work.a8",
+  "/labels/row_none_done.a8",
+  "/labels/pair_label.a8",
   "/labels/portal_title.a8",
   "/labels/portal_hint.a8",
   "/labels/wifi_connecting.a8",
   "/labels/brand_title.a8",
+  "/labels/digit_0.a8",
+  "/labels/digit_1.a8",
+  "/labels/digit_2.a8",
+  "/labels/digit_3.a8",
+  "/labels/digit_4.a8",
+  "/labels/digit_5.a8",
+  "/labels/digit_6.a8",
+  "/labels/digit_7.a8",
+  "/labels/digit_8.a8",
+  "/labels/digit_9.a8",
+  "/labels/today_usage.a8",
+  "/labels/waiting_usage.a8",
+  "/labels/brand_qwen.a8",
+  "/labels/pill_idle.a8",
+  "/labels/pill_working.a8",
+  "/labels/pill_done.a8",
+  "/labels/pill_attention.a8",
 };
 
 class AssetStore {
@@ -100,13 +140,13 @@ public:
     return true;
   }
 
-  // Lazy-loads a skin into 8MB PSRAM and keeps it cached (all 6 skins = ~4.7MB < 8MB PSRAM)
-  const SkinSprites& getSkin(SkinId id) {
-    uint8_t idx = (id < SKIN_COUNT) ? (uint8_t)id : (uint8_t)SKIN_SILVER_COFFEE;
-    if (!skins_[idx].loaded) {
-      loadSkin((SkinId)idx);
+  // Lazy-loads a crisp 54x54 corner mini-skin into PSRAM (~105 KB each; all 6 fit easily in 8MB PSRAM)
+  const MiniSkinSprites& getMiniSkin(SkinId id) {
+    uint8_t idx = (id < SKIN_COUNT) ? (uint8_t)id : (uint8_t)SKIN_MINIMAL_CAT;
+    if (!miniSkins_[idx].loaded) {
+      loadMiniSkin((SkinId)idx);
     }
-    return skins_[idx];
+    return miniSkins_[idx];
   }
 
   const DecodedLabel& getLabel(LabelId id) const {
@@ -114,7 +154,7 @@ public:
   }
 
 private:
-  SkinSprites skins_[SKIN_COUNT];
+  MiniSkinSprites miniSkins_[SKIN_COUNT];
   DecodedLabel labels_[LBL_COUNT];
 
   void loadAllLabels() {
@@ -202,8 +242,7 @@ private:
     free(compBuf);
 
     if (status != TINFL_STATUS_DONE || outBytes != rawLen) {
-      Serial.printf("[Assets] Decompress failed: %s (status=%d out=%u expected=%u)\n",
-                    path, (int)status, (unsigned)outBytes, (unsigned)rawLen);
+      Serial.printf("[Assets] Decompress failed: %s (status=%d)\n", path, (int)status);
       free(rawBuf);
       return false;
     }
@@ -214,98 +253,48 @@ private:
     return true;
   }
 
-  void unloadSkin(uint8_t idx) {
-    SkinSprites& s = skins_[idx];
-    if (!s.loaded) return;
-    auto drop = [](DecodedSprite& sp) {
-      if (sp.data) { free(sp.data); sp.data = nullptr; }
-      sp.w = sp.h = 0;
-    };
-    drop(s.idle);
-    drop(s.working);
-    drop(s.attention);
-    drop(s.done);
-    if (kSkins[idx].isDuoduo) {
-      for (int i = 0; i < 4; i++) drop(s.run[i]);
-      for (int i = 0; i < 4; i++) { s.dance[i].data = nullptr; s.dance[i].w = s.dance[i].h = 0; }
-    } else {
-      for (int i = 0; i < 4; i++) {
-        drop(s.run[i]);
-        drop(s.dance[i]);
-        drop(s.think[i]);
-        drop(s.pour[i]);
-        drop(s.code[i]);
-        drop(s.nap[i]);
-        drop(s.music[i]);
-        drop(s.stretch[i]);
-      }
-    }
-    s.loaded = false;
-  }
-
-  void loadSkin(SkinId id) {
-    // Keep plenty of PSRAM headroom (SilverCoffee 32 frames uses ~2.7MB; regular skins use ~1MB)
-    uint32_t needKB = (id == SKIN_SILVER_COFFEE) ? 3200U : 1600U;
-    if (ESP.getFreePsram() < needKB * 1024U) {
-      for (uint8_t i = 0; i < SKIN_COUNT; i++) {
-        if (i != (uint8_t)id && skins_[i].loaded) {
-          unloadSkin(i);
-          if (ESP.getFreePsram() >= needKB * 1024U) break;
-        }
-      }
-    }
+  void loadMiniSkin(SkinId id) {
     const SkinMeta& meta = kSkins[id];
-    SkinSprites& s = skins_[id];
+    MiniSkinSprites& s = miniSkins_[id];
     uint32_t t0 = millis();
     char path[64];
 
-    snprintf(path, sizeof(path), "/sprites/%s_idle.zsp", meta.prefix);
+    snprintf(path, sizeof(path), "/mini/%s_idle.zsp", meta.prefix);
     loadZsp(path, s.idle);
-    snprintf(path, sizeof(path), "/sprites/%s_working.zsp", meta.prefix);
+    snprintf(path, sizeof(path), "/mini/%s_working.zsp", meta.prefix);
     loadZsp(path, s.working);
-    snprintf(path, sizeof(path), "/sprites/%s_attention.zsp", meta.prefix);
+    snprintf(path, sizeof(path), "/mini/%s_attention.zsp", meta.prefix);
     loadZsp(path, s.attention);
-    snprintf(path, sizeof(path), "/sprites/%s_done.zsp", meta.prefix);
+    snprintf(path, sizeof(path), "/mini/%s_done.zsp", meta.prefix);
     loadZsp(path, s.done);
 
     if (meta.isDuoduo) {
-      loadZsp("/sprites/duoduo_run.zsp",  s.run[0]);
-      loadZsp("/sprites/duoduo_jump.zsp", s.run[1]);
-      loadZsp("/sprites/duoduo_lick.zsp", s.run[2]);
-      loadZsp("/sprites/duoduo_cute.zsp", s.run[3]);
-      // Reuse playful frames for dance celebration
+      loadZsp("/mini/duoduo_run.zsp",  s.action[0]);
+      loadZsp("/mini/duoduo_jump.zsp", s.action[1]);
+      loadZsp("/mini/duoduo_lick.zsp", s.action[2]);
+      loadZsp("/mini/duoduo_cute.zsp", s.action[3]);
       s.dance[0] = s.done;
-      s.dance[1] = s.run[1];
-      s.dance[2] = s.run[3];
+      s.dance[1] = s.action[1];
+      s.dance[2] = s.action[3];
       s.dance[3] = s.done;
     } else if (id == SKIN_SILVER_COFFEE) {
       for (int i = 0; i < 4; i++) {
-        snprintf(path, sizeof(path), "/sprites/sc_dance_%d.zsp", i + 1);
+        snprintf(path, sizeof(path), "/mini/sc_code_%d.zsp", i + 1);
+        loadZsp(path, s.action[i]);
+        snprintf(path, sizeof(path), "/mini/sc_dance_%d.zsp", i + 1);
         loadZsp(path, s.dance[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_think_%d.zsp", i + 1);
-        loadZsp(path, s.think[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_pour_%d.zsp", i + 1);
-        loadZsp(path, s.pour[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_code_%d.zsp", i + 1);
-        loadZsp(path, s.code[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_nap_%d.zsp", i + 1);
-        loadZsp(path, s.nap[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_music_%d.zsp", i + 1);
-        loadZsp(path, s.music[i]);
-        snprintf(path, sizeof(path), "/sprites/sc_stretch_%d.zsp", i + 1);
-        loadZsp(path, s.stretch[i]);
       }
     } else {
       for (int i = 0; i < 4; i++) {
-        snprintf(path, sizeof(path), "/sprites/%s_run_%d.zsp", meta.prefix, i + 1);
-        loadZsp(path, s.run[i]);
-        snprintf(path, sizeof(path), "/sprites/%s_dance_%d.zsp", meta.prefix, i + 1);
+        snprintf(path, sizeof(path), "/mini/%s_run_%d.zsp", meta.prefix, i + 1);
+        loadZsp(path, s.action[i]);
+        snprintf(path, sizeof(path), "/mini/%s_dance_%d.zsp", meta.prefix, i + 1);
         loadZsp(path, s.dance[i]);
       }
     }
 
     s.loaded = true;
-    Serial.printf("[Assets] Skin '%s' loaded to PSRAM in %lu ms (free PSRAM: %u KB)\n",
+    Serial.printf("[Assets] Mini skin '%s' loaded in %lu ms (free PSRAM: %u KB)\n",
                   meta.id, (unsigned long)(millis() - t0),
                   (unsigned)(ESP.getFreePsram() / 1024));
   }

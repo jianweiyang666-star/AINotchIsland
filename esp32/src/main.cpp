@@ -24,8 +24,8 @@ static void networkTask(void* /*param*/) {
 static void updateMoodRgbLed(const IslandState& st, uint32_t nowMs) {
   float t = nowMs / 1000.0f;
   bool macLinked = (st.linkSource != LINK_NONE) && ((nowMs - st.lastSyncMs) < MAC_LINK_TIMEOUT_MS);
-  bool isDemo = !macLinked && st.localPreviewActive;
-  MoodId mood = macLinked ? st.mood : (isDemo ? st.localPreviewMood : MOOD_IDLE);
+  bool isDemo = st.localPreviewActive;
+  MoodId mood = isDemo ? st.localPreviewMood : (macLinked ? st.mood : MOOD_IDLE);
   uint8_t r = 0, g = 0, b = 0;
 
   if (st.netMode == NET_PORTAL_AP && !st.hidePortalOverlay) {
@@ -66,10 +66,11 @@ static void updateMoodRgbLed(const IslandState& st, uint32_t nowMs) {
   }
 }
 
-// BOOT button (GPIO 0) 3-gesture controller:
-// - Single click: exits portal preview overlay OR cycles through all 6 skins + star-jump!
-// - Double click: cycles on-device mood showcase (working -> done -> attention -> idle)!
-// - Long press (3s): opens/toggles WiFi Setup QR Portal immediately!
+// BOOT button (GPIO 0) 4-gesture controller:
+// - Single click: exits portal overlay OR reveals 4-digit pair code on screen for 15s
+// - Double click: cycles on-device mood preview (working -> done -> attention -> idle -> live)
+// - Triple click: resets 4-digit pair code immediately (unbinds old Mac for handing off)
+// - Long press (3s): opens/toggles WiFi Setup QR Portal immediately
 static void pollBootButton(uint32_t nowMs) {
   static bool wasPressed = false;
   static uint32_t pressStartMs = 0;
@@ -104,32 +105,40 @@ static void pollBootButton(uint32_t nowMs) {
     }
   }
 
-  // Resolve single vs double click after 280ms double-click window
-  if (clickCount > 0 && !pressed && (nowMs - lastReleaseMs >= 280UL || clickCount >= 2)) {
+  // Resolve 1 / 2 / 3 clicks after 320ms multi-click window
+  if (clickCount > 0 && !pressed && (nowMs - lastReleaseMs >= 320UL || clickCount >= 3)) {
     uint8_t clicks = clickCount;
     clickCount = 0;
-    if (clicks >= 2) {
+    if (clicks >= 3) {
+      gState.update([](IslandState& s) {
+        s.hidePortalOverlay = true;
+        s.resetPairRequested = true;
+      });
+      Serial.println("[Button] Triple click -> resetting pair code (unbinding owner)");
+    } else if (clicks == 2) {
       gState.update([](IslandState& s) {
         s.hidePortalOverlay = true;
         if (!s.localPreviewActive) {
           s.localPreviewActive = true;
           s.localPreviewMood = MOOD_WORKING;
+        } else if (s.localPreviewMood == MOOD_IDLE) {
+          // Cycling past IDLE cleanly returns to live Mac state
+          s.localPreviewActive = false;
         } else {
           s.localPreviewMood = (MoodId)((s.localPreviewMood + 1) % MOOD_COUNT);
         }
       });
       Serial.println("[Button] Double click -> cycled mood effect preview");
     } else {
-      gState.update([](IslandState& s) {
+      gState.update([nowMs](IslandState& s) {
         if (s.netMode == NET_PORTAL_AP && !s.hidePortalOverlay) {
           s.hidePortalOverlay = true;
         } else {
-          s.skin = (SkinId)((s.skin + 1) % SKIN_COUNT);
+          s.showPairCodeUntilMs = nowMs + 15000UL;
           s.pokeNonce++;
-          s.configDirty = true;
         }
       });
-      Serial.println("[Button] Single click -> switched skin + poke");
+      Serial.println("[Button] Single click -> revealing pair code for 15s");
     }
   }
 }
@@ -148,10 +157,6 @@ void setup() {
   gState.begin();
   gAssets.begin();
   gRenderer.begin();
-
-  // Preload initial skin into PSRAM so first frame is instant
-  IslandState initSnap = gState.snapshot();
-  gAssets.getSkin(initSnap.skin);
 
   // Launch WiFi / Portal / HTTP / Serial bridge pinned to Core 0
   xTaskCreatePinnedToCore(networkTask, "net_task", 8192, nullptr, 1, nullptr, 0);

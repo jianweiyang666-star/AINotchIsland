@@ -58,14 +58,14 @@ const THEMES = [
 ];
 
 const SUPPORTED_APPS = [
-  { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
-  { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
-  { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
-  { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
-  { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
-  { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
-  { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
-  { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
+  { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#4285f4' },
+  { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#10a37f' },
+  { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#d97757' },
+  { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#00a4ff' },
+  { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#e2e8f0' },
+  { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#615ced' },
+  { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#eab308' },
+  { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#f43f8e' },
 ];
 
 const PREVIEW_MOODS = [
