@@ -3,7 +3,11 @@
 #include "state.h"
 #include "assets.h"
 #include "wifi_portal.h"
-#include "renderer.h"
+#ifdef BOARD_ESP32_8048S043C
+  #include "renderer_8048.h"
+#else
+  #include "renderer.h"
+#endif
 
 SharedState       gState;
 AssetStore        gAssets;
@@ -11,7 +15,7 @@ WifiPortalManager gWifiPortal;
 IslandRenderer    gRenderer;
 
 // Core 0 task: handles WiFi, Captive Portal, HTTP server, mDNS, NTP, and USB Serial
-// so Core 1's 30fps PSRAM screen rendering NEVER stutters!
+// so Core 1's screen rendering & touch polling NEVER stutter!
 static void networkTask(void* /*param*/) {
   gWifiPortal.begin();
   for (;;) {
@@ -20,7 +24,8 @@ static void networkTask(void* /*param*/) {
   }
 }
 
-// Smooth breathing RGB LED on GPIO 48 synchronized to current/preview mood
+#if HAS_ONBOARD_RGB_LED
+// Smooth breathing RGB LED on GPIO 48 (only on boards with WS2812 on GPIO 48!)
 static void updateMoodRgbLed(const IslandState& st, uint32_t nowMs) {
   float t = nowMs / 1000.0f;
   bool macLinked = (st.linkSource != LINK_NONE) && ((nowMs - st.lastSyncMs) < MAC_LINK_TIMEOUT_MS);
@@ -61,11 +66,9 @@ static void updateMoodRgbLed(const IslandState& st, uint32_t nowMs) {
   }
   neopixelWrite(PIN_RGB_LED, r, g, b);
 }
+#endif
 
-// BOOT button (GPIO 0) 3-gesture controller:
-// - Single click: exits portal preview overlay OR cycles through all 6 skins + star-jump!
-// - Double click: cycles on-device mood showcase (working -> done -> attention -> idle)!
-// - Long press (3s): opens/toggles WiFi Setup QR Portal immediately!
+// BOOT button (GPIO 0) 3-gesture controller (also works as physical fallback on touch board!)
 static void pollBootButton(uint32_t nowMs) {
   static bool wasPressed = false;
   static uint32_t pressStartMs = 0;
@@ -100,7 +103,6 @@ static void pollBootButton(uint32_t nowMs) {
     }
   }
 
-  // Resolve single vs double click after 280ms double-click window
   if (clickCount > 0 && !pressed && (nowMs - lastReleaseMs >= 280UL || clickCount >= 2)) {
     uint8_t clicks = clickCount;
     clickCount = 0;
@@ -133,13 +135,19 @@ static void pollBootButton(uint32_t nowMs) {
 void setup() {
   Serial.begin(115200);
   delay(150);
+#ifdef BOARD_ESP32_8048S043C
+  Serial.println("\n=== AINotchIsland ESP32-8048S043C 4.3\" Touch Console Boot ===");
+#else
   Serial.println("\n=== AINotchIsland ESP32-S3 Portrait Stage v2 Boot ===");
+#endif
   Serial.printf("Flash: %u MB, PSRAM: %u KB free\n",
                 (unsigned)(ESP.getFlashChipSize() / (1024 * 1024)),
                 (unsigned)(ESP.getFreePsram() / 1024));
 
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
+#if HAS_ONBOARD_RGB_LED
   neopixelWrite(PIN_RGB_LED, 8, 12, 20);
+#endif
 
   gState.begin();
   gAssets.begin();
@@ -156,10 +164,15 @@ void setup() {
 void loop() {
   uint32_t frameStart = millis();
   pollBootButton(frameStart);
+#ifdef BOARD_ESP32_8048S043C
+  gRenderer.pollTouch(frameStart);
+#endif
 
   IslandState snap = gState.snapshot();
   gRenderer.renderFrame(snap, frameStart);
+#if HAS_ONBOARD_RGB_LED
   updateMoodRgbLed(snap, frameStart);
+#endif
 
   uint32_t elapsed = millis() - frameStart;
   if (elapsed < FRAME_PERIOD_MS) {

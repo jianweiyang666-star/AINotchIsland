@@ -954,23 +954,29 @@ private:
     blitLabelA8(LBL_PORTAL_TITLE, 120, 22, TFT_WHITE, true);
 
     // Larger, high-contrast QR Code card with generous pure-white quiet zone
+    const char* ssid = st.apSsid[0] ? st.apSsid : AP_SSID;
+    char qrPayload[80];
+    snprintf(qrPayload, sizeof(qrPayload), "WIFI:T:nopass;S:%s;;", ssid);
     const int qrCard = 166;
     const int qx = (SCREEN_W - qrCard) / 2;
     const int qy = 56;
     canvas_.fillRoundRect(qx, qy, qrCard, qrCard, 14, TFT_WHITE);
-    canvas_.qrcode("WIFI:T:nopass;S:" AP_SSID ";;", qx + 12, qy + 12, qrCard - 24, 3, true);
+    canvas_.qrcode(qrPayload, qx + 12, qy + 12, qrCard - 24, 3, true);
 
-    // Clear bottom instructions (supports both System Camera scan AND manual WiFi join)
+    // Clear bottom instructions (supports both System Camera scan AND manual WiFi join + PIN)
     canvas_.fillRoundRect(16, 234, 208, 72, 14, rgb565(18, 22, 32));
     canvas_.drawRoundRect(16, 234, 208, 72, 14, rgb565(46, 56, 78));
-    blitLabelA8(LBL_PORTAL_HINT, 120, 243, rgb565(132, 202, 255), true);
+    blitLabelA8(LBL_PORTAL_HINT, 120, 241, rgb565(132, 202, 255), true);
 
+    char wifiLine[36], pinLine[36];
+    snprintf(wifiLine, sizeof(wifiLine), "WiFi: %s", ssid);
+    snprintf(pinLine, sizeof(pinLine), "192.168.4.1 | PIN:%s", st.pairCode);
     canvas_.setFont(&fonts::Font2);
     canvas_.setTextDatum(MC_DATUM);
     canvas_.setTextColor(TFT_WHITE);
-    canvas_.drawString("WiFi: " AP_SSID, 120, 271);
-    canvas_.setTextColor(rgb565(146, 158, 180));
-    canvas_.drawString("192.168.4.1  |  BOOT=Demo", 120, 291);
+    canvas_.drawString(wifiLine, 120, 269);
+    canvas_.setTextColor(rgb565(255, 218, 102));
+    canvas_.drawString(pinLine, 120, 290);
     canvas_.setFont(&fonts::Font0);
   }
 

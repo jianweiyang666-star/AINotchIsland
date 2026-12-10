@@ -41,6 +41,16 @@ struct IslandState {
   int8_t rssi = 0;
   uint32_t wifiConnectedAtMs = 0;
 
+  // Device identity & MAC pairing security (persisted to NVS)
+  char deviceId[8] = "0000";            // Permanent 4-hex chip ID from EFuse MAC (e.g. "2ECC")
+  char deviceName[28] = "AINotch";      // Customizable display & Bonjour name (e.g. "AINotch-2ECC")
+  char mdnsHost[28] = "ainotch";        // Unique mDNS hostname (e.g. "ainotch-2ecc")
+  char apSsid[28] = "AINotch-Setup";    // Unique AP setup SSID (e.g. "AINotch-2ECC")
+  char pairCode[8] = "0000";            // 4-char pairing PIN required from Mac
+  bool pairRequired = true;             // Reject unauthorized Macs when true
+  char macName[32] = "";                // Connected Mac computer name (e.g. "MacBook Pro")
+  uint32_t lastRejectedMs = 0;          // Last rejected unpaired attempt timestamp
+
   // Display preferences (persisted to NVS)
   uint8_t brightness = 245; // 25..255
   bool rotate180 = false;   // Flip portrait 180 deg for 3D-printed case cable routing

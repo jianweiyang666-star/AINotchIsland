@@ -1,6 +1,22 @@
 #pragma once
 #include <Arduino.h>
 
+#ifdef BOARD_ESP32_8048S043C
+// ============================================================================
+// Hardware Pinout: Sunton ESP32-8048S043C (4.3" 800x480 16-bit RGB + GT911)
+// Note: GPIO 48 is RGB R1 on this board — DO NOT use as WS2812 LED!
+// ============================================================================
+#define SCREEN_W         800
+#define SCREEN_H         480
+#define LCD_PIN_BLK      2    // Backlight PWM (active HIGH)
+#define TOUCH_PIN_SDA    19
+#define TOUCH_PIN_SCL    20
+#define TOUCH_PIN_RST    38
+#define PIN_BOOT_BTN     0
+#define HAS_ONBOARD_RGB_LED 0
+#define TARGET_FPS       28
+#define FRAME_PERIOD_MS  (1000 / TARGET_FPS)
+#else
 // ============================================================================
 // Hardware Pinout: GOOUUU ESP32-S3-CAM V1.5 + bread-compact-wifi-s3cam
 // Verified from official 78/xiaozhi-esp32 main/boards/bread-compact-wifi-s3cam
@@ -17,6 +33,10 @@
 
 #define PIN_BOOT_BTN     0    // Built-in BOOT button (active LOW)
 #define PIN_RGB_LED      48   // Built-in WS2812 RGB LED
+#define HAS_ONBOARD_RGB_LED 1
+#define TARGET_FPS       30
+#define FRAME_PERIOD_MS  (1000 / TARGET_FPS)
+#endif
 
 // Network & Discovery
 #define MDNS_HOSTNAME    "ainotch"
@@ -25,8 +45,6 @@
 
 // Timing
 #define MAC_LINK_TIMEOUT_MS   45000UL  // Fall back to standalone clock mode after 45s without heartbeat
-#define TARGET_FPS            30
-#define FRAME_PERIOD_MS       (1000 / TARGET_FPS)
 
 enum SkinId : uint8_t {
   SKIN_MINIMAL_CAT = 0,    // 多多

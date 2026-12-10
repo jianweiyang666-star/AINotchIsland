@@ -28,8 +28,6 @@ struct SkinSprites {
   DecodedSprite working;
   DecodedSprite attention;
   DecodedSprite done;
-  // For regular 5 skins: run[0..3], dance[0..3]
-  // For Duoduo: run[0]=run, run[1]=jump, run[2]=lick, run[3]=cute
   DecodedSprite run[4];
   DecodedSprite dance[4];
 };
@@ -50,6 +48,22 @@ enum LabelId : uint8_t {
   LBL_PORTAL_HINT,
   LBL_WIFI_CONNECTING,
   LBL_BRAND_TITLE,
+#ifdef BOARD_ESP32_8048S043C
+  LBL_SBTN_0,
+  LBL_SBTN_1,
+  LBL_SBTN_2,
+  LBL_SBTN_3,
+  LBL_SBTN_4,
+  LBL_SBTN_5,
+  LBL_CARD_RED,
+  LBL_CARD_YELLOW,
+  LBL_CARD_GREEN,
+  LBL_BTN_BRI_DN,
+  LBL_BTN_BRI_UP,
+  LBL_BTN_ROTATE,
+  LBL_BTN_WIFI,
+  LBL_BTN_BACK,
+#endif
   LBL_COUNT
 };
 
@@ -69,6 +83,22 @@ static const char* kLabelFiles[LBL_COUNT] = {
   "/labels/portal_hint.a8",
   "/labels/wifi_connecting.a8",
   "/labels/brand_title.a8",
+#ifdef BOARD_ESP32_8048S043C
+  "/labels/sbtn_minimalCat.a8",
+  "/labels/sbtn_pixelPet.a8",
+  "/labels/sbtn_mochiGhost.a8",
+  "/labels/sbtn_appleAura.a8",
+  "/labels/sbtn_deepseekWhale.a8",
+  "/labels/sbtn_silverCoffee.a8",
+  "/labels/card_red.a8",
+  "/labels/card_yellow.a8",
+  "/labels/card_green.a8",
+  "/labels/btn_bri_dn.a8",
+  "/labels/btn_bri_up.a8",
+  "/labels/btn_rotate.a8",
+  "/labels/btn_wifi.a8",
+  "/labels/btn_back.a8",
+#endif
 };
 
 class AssetStore {
@@ -85,7 +115,6 @@ public:
     return true;
   }
 
-  // Lazy-loads a skin into 8MB PSRAM and keeps it cached (all 6 skins = ~4.7MB < 8MB PSRAM)
   const SkinSprites& getSkin(SkinId id) {
     uint8_t idx = (id < SKIN_COUNT) ? (uint8_t)id : (uint8_t)SKIN_SILVER_COFFEE;
     if (!skins_[idx].loaded) {
@@ -220,12 +249,16 @@ private:
   }
 
   void loadSkin(SkinId id) {
-    // Keep plenty of PSRAM headroom (each 168x168 skin uses ~1 MB uncompressed)
-    if (ESP.getFreePsram() < 1500U * 1024U) {
+#ifdef BOARD_ESP32_8048S043C
+    constexpr uint32_t kMinFreePsram = 2400U * 1024U; // 220x220 skin ~1.74MB + RGB framebuffer headroom
+#else
+    constexpr uint32_t kMinFreePsram = 1500U * 1024U;
+#endif
+    if (ESP.getFreePsram() < kMinFreePsram) {
       for (uint8_t i = 0; i < SKIN_COUNT; i++) {
         if (i != (uint8_t)id && skins_[i].loaded) {
           unloadSkin(i);
-          if (ESP.getFreePsram() >= 1500U * 1024U) break;
+          if (ESP.getFreePsram() >= kMinFreePsram) break;
         }
       }
     }
@@ -248,7 +281,6 @@ private:
       loadZsp("/sprites/duoduo_jump.zsp", s.run[1]);
       loadZsp("/sprites/duoduo_lick.zsp", s.run[2]);
       loadZsp("/sprites/duoduo_cute.zsp", s.run[3]);
-      // Reuse playful frames for dance celebration
       s.dance[0] = s.done;
       s.dance[1] = s.run[1];
       s.dance[2] = s.run[3];

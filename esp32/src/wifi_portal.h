@@ -6,6 +6,7 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
+#include <esp_system.h>
 #include <time.h>
 #include "config.h"
 #include "state.h"
@@ -81,13 +82,32 @@ static const char kWebIndexHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </div>
 
   <div class="card">
+    <div class="title">
+      <span>🔐 设备名 & 配对码保护</span>
+      <span class="pill" id="pairBadge">--</span>
+    </div>
+    <div class="row"><input id="devName" maxlength="24" placeholder="自定义设备名（如 Desk-4.3 / AINotch-2ECC）"></div>
+    <div class="row">
+      <input id="pairInput" maxlength="8" placeholder="输入屏幕显示的 4 位配对码（用于验证/预览）" style="text-transform:uppercase">
+      <button class="sec" onclick="saveDevice(false)">保存设备名</button>
+    </div>
+    <div class="row">
+      <button class="sec" style="flex:1" id="pairLockBtn" onclick="togglePairLock()">配对码保护：开启</button>
+      <button class="del" style="padding:10px 12px;font-size:13px" onclick="saveDevice(true)">🔄 换新配对码</button>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-top:4px" id="deviceMetaLine">
+      每块板子有独立域名和 4 位配对码（显示在板子屏幕上），仅已绑定的 Mac 可同步。
+    </div>
+  </div>
+
+  <div class="card">
     <div class="title"><span>屏幕与外壳适配</span></div>
     <div class="row" style="justify-content:space-between;font-size:13px">
       <span>屏幕亮度：<b id="briVal">85%</b></span>
-      <button class="sec" id="rotBtn" onclick="toggleRot()">竖屏方向：正向</button>
+      <button class="sec" id="rotBtn" onclick="toggleRot()">屏幕方向：正向</button>
     </div>
     <input type="range" id="briSlider" min="25" max="255" value="215" oninput="onBriInput(this.value)" onchange="saveDisplay()">
-    <div style="font-size:11px;color:var(--muted);margin-top:8px">
+    <div style="font-size:11px;color:var(--muted);margin-top:8px" id="hostHintLine">
       局域网固定地址：<b>http://ainotch.local</b>（Mac 端自动发现，无需手动填 IP）
     </div>
   </div>
@@ -108,7 +128,14 @@ const MOODS=[
   {id:'done',name:'完成'},
   {id:'attention',name:'提醒'}
 ];
-let curState={skin:'silverCoffee',mood:'idle',brightness:215,rotate180:false};
+let curState={skin:'silverCoffee',mood:'idle',brightness:215,rotate180:false,deviceId:'',deviceName:'',hostname:'ainotch.local',pairRequired:true,macName:''};
+
+function getStoredPair(){
+  const inp=document.getElementById('pairInput');
+  const v=(inp?inp.value:'').trim().toUpperCase();
+  if(v){try{localStorage.setItem('ainotch_pair_'+curState.deviceId,v);}catch(e){} return v;}
+  try{return (localStorage.getItem('ainotch_pair_'+curState.deviceId)||'').trim().toUpperCase();}catch(e){return '';}
+}
 
 function toast(msg){
   const t=document.getElementById('toast');
@@ -126,7 +153,11 @@ function renderPickers(){
   ).join('');
   document.getElementById('briSlider').value=curState.brightness;
   document.getElementById('briVal').textContent=Math.round(curState.brightness*100/255)+'%';
-  document.getElementById('rotBtn').textContent='竖屏方向：'+(curState.rotate180?'翻转180°':'正向');
+  document.getElementById('rotBtn').textContent='屏幕方向：'+(curState.rotate180?'翻转180°':'正向');
+  document.getElementById('pairLockBtn').textContent='配对码保护：'+(curState.pairRequired?'已开启':'已关闭');
+  const pb=document.getElementById('pairBadge');
+  pb.className='pill '+(curState.pairRequired?'ok':'');
+  pb.textContent=curState.pairRequired?'需配对码':'开放模式';
 }
 
 async function loadStatus(){
@@ -135,17 +166,29 @@ async function loadStatus(){
     const d=await r.json();
     curState.skin=d.skin; curState.mood=d.mood;
     curState.brightness=d.brightness; curState.rotate180=d.rotate180;
+    curState.deviceId=d.deviceId||''; curState.deviceName=d.deviceName||'AINotch';
+    curState.hostname=d.hostname||'ainotch.local'; curState.pairRequired=d.pairRequired!==false;
+    curState.macName=d.macName||'';
+    const dn=document.getElementById('devName');
+    if(dn && document.activeElement!==dn) dn.value=curState.deviceName;
+    const pi=document.getElementById('pairInput');
+    if(pi && !pi.value && curState.deviceId){
+      try{pi.value=localStorage.getItem('ainotch_pair_'+curState.deviceId)||'';}catch(e){}
+    }
     const badge=document.getElementById('netBadge');
     if(d.netMode==='wifi'){
       badge.className='pill ok'; badge.textContent='WiFi 已连接';
-      document.getElementById('statusLine').textContent=`已连 ${d.ssid} · ${d.ip} · ainotch.local (${d.rssi} dBm)`;
+      const macTxt=curState.macName?(' · 已连 '+curState.macName):'';
+      document.getElementById('statusLine').textContent=`${curState.deviceName} · ${d.ssid} · ${d.ip} (${d.rssi} dBm)${macTxt}`;
     }else if(d.netMode==='portal'){
       badge.className='pill ap'; badge.textContent='热点配网中';
-      document.getElementById('statusLine').textContent='热点 AINotch-Setup · 请选择下方 WiFi 完成配网';
+      document.getElementById('statusLine').textContent=`热点 ${d.apSsid||'AINotch-Setup'} · 请选择下方 WiFi 完成配网`;
     }else{
       badge.className='pill'; badge.textContent='连接中...';
       document.getElementById('statusLine').textContent='正在连接已保存的 WiFi...';
     }
+    document.getElementById('hostHintLine').innerHTML=`局域网专属地址：<b>http://${curState.hostname}</b> · 设备 ID：<b>${curState.deviceId}</b>`;
+    document.getElementById('deviceMetaLine').textContent=`当前绑定电脑：${curState.macName||'等待 Mac 输入屏幕配对码连接'}（配对码仅显示在设备实体屏幕上）`;
     const sl=document.getElementById('savedList');
     if(!d.savedWifis||d.savedWifis.length===0){
       sl.innerHTML='<div style="font-size:12px;color:var(--muted)">暂无已保存 WiFi</div>';
@@ -196,12 +239,44 @@ async function delWifi(ssid){
 async function setPreview(skin,mood){
   curState.skin=skin; curState.mood=mood; renderPickers();
   const counts=mood==='attention'?{red:1,yellow:0,green:0}:mood==='working'?{red:0,yellow:2,green:0}:mood==='done'?{red:0,yellow:0,green:2}:{red:0,yellow:0,green:0};
-  await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({skin,mood,...counts,app:'Web Preview'})});
+  const r=await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json','X-AINotch-Pair':getStoredPair()},body:JSON.stringify({skin,mood,...counts,app:'Web Preview',pair:getStoredPair()})});
+  if(r.status===401) toast('请先在下方填入板子屏幕显示的 4 位配对码');
 }
 
 async function poke(){
-  await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({poke:Date.now()%100000})});
-  toast('✨ 已触发互动动效');
+  const r=await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json','X-AINotch-Pair':getStoredPair()},body:JSON.stringify({poke:Date.now()%100000,pair:getStoredPair()})});
+  if(r.status===401) toast('请先填入屏幕显示的 4 位配对码');
+  else toast('✨ 已触发互动动效');
+}
+
+async function saveDevice(regen){
+  const name=document.getElementById('devName').value.trim();
+  const pair=getStoredPair();
+  const body={pair};
+  if(name) body.deviceName=name;
+  if(regen) body.regeneratePair=true;
+  const r=await fetch('/api/device',{method:'POST',headers:{'Content-Type':'application/json','X-AINotch-Pair':pair},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){toast('配对码不对，请填入板子屏幕上显示的 4 位码');return;}
+  if(regen && d.pairCode){
+    document.getElementById('pairInput').value=d.pairCode;
+    try{localStorage.setItem('ainotch_pair_'+curState.deviceId,d.pairCode);}catch(e){}
+    toast('已生成新配对码：'+d.pairCode+'（旧 Mac 已解绑）');
+  }else{
+    toast('设备设置已保存');
+  }
+  loadStatus();
+}
+
+async function togglePairLock(){
+  const next=!curState.pairRequired;
+  const pair=getStoredPair();
+  const r=await fetch('/api/device',{method:'POST',headers:{'Content-Type':'application/json','X-AINotch-Pair':pair},body:JSON.stringify({pair,pairRequired:next})});
+  if(r.status===401){toast('请先输入当前 4 位配对码再修改');return;}
+  curState.pairRequired=next;
+  renderPickers();
+  toast(next?'已开启配对码保护':'已关闭配对码保护（开放模式）');
+  loadStatus();
 }
 
 function onBriInput(v){
@@ -228,6 +303,7 @@ loadStatus();
 class WifiPortalManager {
 public:
   void begin() {
+    initDeviceIdentity();
     loadConfigFromNvs();
     setupHttpRoutes();
     // Kick off initial connection attempt
@@ -321,10 +397,105 @@ private:
   bool connecting_ = false;
   bool pendingReconnect_ = false;
   bool mdnsStarted_ = false;
+  bool hasLastRemoteSkin_ = false;
+  SkinId lastRemoteSkin_ = SKIN_SILVER_COFFEE;
   uint32_t connectStartMs_ = 0;
   uint32_t lastHealthCheckMs_ = 0;
   uint32_t lastApRetryMs_ = 0;
   String serialLine_;
+
+  String deviceId_;
+  String deviceName_;
+  String mdnsHost_;
+  String apSsid_;
+  String pairCode_;
+  bool   pairRequired_ = true;
+
+  void initDeviceIdentity() {
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char idBuf[8];
+    snprintf(idBuf, sizeof(idBuf), "%02X%02X", mac[4], mac[5]);
+    deviceId_ = String(idBuf);
+
+    char hostBuf[28];
+    snprintf(hostBuf, sizeof(hostBuf), "%s-%02x%02x", MDNS_HOSTNAME, mac[4], mac[5]);
+    mdnsHost_ = String(hostBuf);
+
+    char apBuf[28];
+    snprintf(apBuf, sizeof(apBuf), "AINotch-%s", idBuf);
+    apSsid_ = String(apBuf);
+
+    deviceName_ = String("AINotch-") + deviceId_;
+    pairCode_   = deviceId_; // Deterministic 4-char default PIN, regeneratable anytime
+  }
+
+  void syncIdentityToState() {
+    gState.update([this](IslandState& s) {
+      strncpy(s.deviceId,   deviceId_.c_str(),   sizeof(s.deviceId) - 1);
+      strncpy(s.deviceName, deviceName_.c_str(), sizeof(s.deviceName) - 1);
+      strncpy(s.mdnsHost,   mdnsHost_.c_str(),   sizeof(s.mdnsHost) - 1);
+      strncpy(s.apSsid,     apSsid_.c_str(),     sizeof(s.apSsid) - 1);
+      strncpy(s.pairCode,   pairCode_.c_str(),   sizeof(s.pairCode) - 1);
+      s.deviceId[sizeof(s.deviceId) - 1]     = '\0';
+      s.deviceName[sizeof(s.deviceName) - 1] = '\0';
+      s.mdnsHost[sizeof(s.mdnsHost) - 1]     = '\0';
+      s.apSsid[sizeof(s.apSsid) - 1]         = '\0';
+      s.pairCode[sizeof(s.pairCode) - 1]     = '\0';
+      s.pairRequired = pairRequired_;
+    });
+  }
+
+  void persistDeviceIdentityToNvs() {
+    prefs_.begin("ainotch", false);
+    prefs_.putString("dev_name", deviceName_);
+    prefs_.putString("pair_code", pairCode_);
+    prefs_.putBool("pair_req", pairRequired_);
+    prefs_.end();
+    syncIdentityToState();
+    if (mdnsStarted_) {
+      startMdnsAdvert();
+    }
+  }
+
+  String generateRandomPairCode() {
+    // 4-digit unambiguous numeric PIN (1000..9999) — super fast to type on Mac
+    uint32_t v = 1000 + (esp_random() % 9000);
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%04u", (unsigned)v);
+    return String(buf);
+  }
+
+  bool isPairAuthorized(const String& provided) const {
+    if (!pairRequired_) return true;
+    String p = provided;
+    p.trim();
+    p.toUpperCase();
+    return p.length() > 0 && p.equalsIgnoreCase(pairCode_);
+  }
+
+  void startMdnsAdvert() {
+    if (mdnsStarted_) MDNS.end();
+    if (MDNS.begin(mdnsHost_.c_str())) {
+      MDNS.setInstanceName(deviceName_.c_str());
+      MDNS.addService("ainotch", "tcp", 80);
+      MDNS.addServiceTxt("ainotch", "tcp", "id", deviceId_.c_str());
+      MDNS.addServiceTxt("ainotch", "tcp", "name", deviceName_.c_str());
+      MDNS.addServiceTxt("ainotch", "tcp", "host", mdnsHost_.c_str());
+      MDNS.addServiceTxt("ainotch", "tcp", "pair", pairRequired_ ? "1" : "0");
+#ifdef BOARD_ESP32_8048S043C
+      MDNS.addServiceTxt("ainotch", "tcp", "board", "esp32-8048s043c");
+#else
+      MDNS.addServiceTxt("ainotch", "tcp", "board", "esp32s3-s3cam");
+#endif
+      MDNS.addServiceTxt("ainotch", "tcp", "ver", "2.0");
+      MDNS.addService("http", "tcp", 80);
+      mdnsStarted_ = true;
+      Serial.printf("[mDNS] Advertising '%s' at http://%s.local (_ainotch._tcp, id=%s, pair=%s)\n",
+                    deviceName_.c_str(), mdnsHost_.c_str(), deviceId_.c_str(),
+                    pairRequired_ ? "required" : "open");
+    }
+  }
 
   void loadConfigFromNvs() {
     prefs_.begin("ainotch", true);
@@ -332,11 +503,26 @@ private:
     bool rot180 = prefs_.getBool("rot180", false);
     uint8_t skin = prefs_.getUChar("skin", (uint8_t)SKIN_SILVER_COFFEE);
     if (skin >= SKIN_COUNT) skin = SKIN_SILVER_COFFEE;
+
+    String savedName = prefs_.getString("dev_name", "");
+    savedName.trim();
+    if (savedName.length() > 0 && savedName.length() <= 24) {
+      deviceName_ = savedName;
+    }
+    String savedPin = prefs_.getString("pair_code", "");
+    savedPin.trim();
+    savedPin.toUpperCase();
+    if (savedPin.length() >= 4 && savedPin.length() <= 8) {
+      pairCode_ = savedPin;
+    }
+    pairRequired_ = prefs_.getBool("pair_req", true);
+
     gState.update([bri, rot180, skin](IslandState& s) {
       s.brightness = max<uint8_t>(25, bri);
       s.rotate180 = rot180;
       s.skin = (SkinId)skin;
     });
+    syncIdentityToState();
 
     savedWifis_.clear();
     uint8_t count = prefs_.getUChar("w_cnt", 0);
@@ -352,6 +538,9 @@ private:
       }
     }
     prefs_.end();
+    Serial.printf("[Identity] Device='%s' ID=%s Host=%s.local PairLock=%s PIN=%s\n",
+                  deviceName_.c_str(), deviceId_.c_str(), mdnsHost_.c_str(),
+                  pairRequired_ ? "ON" : "OFF", pairCode_.c_str());
     Serial.printf("[WiFi] Loaded %u saved WiFi network(s) from NVS.\n", (unsigned)savedWifis_.size());
   }
 
@@ -410,7 +599,7 @@ private:
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.setSleep(false); // Keep low latency for instant Mac updates!
-    WiFi.setHostname(MDNS_HOSTNAME);
+    WiFi.setHostname(mdnsHost_.c_str());
 
     gState.update([](IslandState& s) {
       s.netMode = NET_CONNECTING;
@@ -476,16 +665,8 @@ private:
     int8_t rssi = WiFi.RSSI();
     Serial.printf("[WiFi] Connected! SSID=%s IP=%s RSSI=%d\n", ssid.c_str(), ip.c_str(), rssi);
 
-    // Start mDNS (ainotch.local + _ainotch._tcp service for macOS Bonjour auto-discovery!)
-    if (mdnsStarted_) MDNS.end();
-    if (MDNS.begin(MDNS_HOSTNAME)) {
-      MDNS.addService("ainotch", "tcp", 80);
-      MDNS.addServiceTxt("ainotch", "tcp", "board", "esp32s3-s3cam");
-      MDNS.addServiceTxt("ainotch", "tcp", "ver", "1.0");
-      MDNS.addService("http", "tcp", 80);
-      mdnsStarted_ = true;
-      Serial.println("[mDNS] Advertising http://ainotch.local (_ainotch._tcp)");
-    }
+    // Start mDNS with unique hostname (ainotch-XXXX.local) + _ainotch._tcp TXT metadata
+    startMdnsAdvert();
 
     // NTP time sync (UTC+8 China Standard Time)
     configTzTime("CST-8", "ntp.aliyun.com", "cn.pool.ntp.org", "pool.ntp.org");
@@ -513,7 +694,7 @@ private:
     WiFi.disconnect(true);
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-    WiFi.softAP(AP_SSID);
+    WiFi.softAP(apSsid_.c_str());
 
     dnsServer_.setErrorReplyCode(DNSReplyCode::NoError);
     dnsServer_.start(53, "*", IPAddress(192, 168, 4, 1));
@@ -521,12 +702,14 @@ private:
     apActive_ = true;
     lastApRetryMs_ = millis();
 
-    gState.update([](IslandState& s) {
+    gState.update([this](IslandState& s) {
       s.netMode = NET_PORTAL_AP;
-      strncpy(s.wifiSsid, AP_SSID, sizeof(s.wifiSsid) - 1);
+      strncpy(s.wifiSsid, apSsid_.c_str(), sizeof(s.wifiSsid) - 1);
+      s.wifiSsid[sizeof(s.wifiSsid) - 1] = '\0';
       strncpy(s.ipStr, "192.168.4.1", sizeof(s.ipStr) - 1);
     });
-    Serial.printf("[Portal] AP '%s' started at http://192.168.4.1\n", AP_SSID);
+    Serial.printf("[Portal] AP '%s' started at http://192.168.4.1 (PIN=%s)\n",
+                  apSsid_.c_str(), pairCode_.c_str());
   }
 
   void applyStateJson(const JsonDocument& doc, LinkSource src) {
@@ -551,9 +734,24 @@ private:
       return;
     }
 
-    gState.update([&doc, src](IslandState& s) {
-      if (doc["skin"].is<const char*>()) {
-        s.skin = parseSkinId(doc["skin"].as<const char*>(), s.skin);
+    bool remoteSkinChanged = false;
+    SkinId incomingSkin = SKIN_SILVER_COFFEE;
+    if (doc["skin"].is<const char*>()) {
+      incomingSkin = parseSkinId(doc["skin"].as<const char*>(), lastRemoteSkin_);
+      const char* appName = doc["app"] | "";
+      // Web console preview always forces skin; Mac heartbeat only updates skin when Mac's skin actually changes
+      // so tapping/swiping skins on the ESP32 touchscreen isn't overwritten 15s later!
+      bool isWebPreview = (strcmp(appName, "Web Preview") == 0);
+      if (isWebPreview || !hasLastRemoteSkin_ || incomingSkin != lastRemoteSkin_) {
+        remoteSkinChanged = true;
+        hasLastRemoteSkin_ = true;
+        lastRemoteSkin_ = incomingSkin;
+      }
+    }
+
+    gState.update([&doc, src, remoteSkinChanged, incomingSkin](IslandState& s) {
+      if (remoteSkinChanged) {
+        s.skin = incomingSkin;
       }
       if (doc["mood"].is<const char*>()) {
         s.mood = parseMoodId(doc["mood"].as<const char*>(), s.mood);
@@ -564,6 +762,13 @@ private:
       if (doc["app"].is<const char*>()) {
         strncpy(s.activeApp, doc["app"].as<const char*>(), sizeof(s.activeApp) - 1);
         s.activeApp[sizeof(s.activeApp) - 1] = '\0';
+      }
+      if (doc["host"].is<const char*>()) {
+        const char* h = doc["host"].as<const char*>();
+        if (h && h[0]) {
+          strncpy(s.macName, h, sizeof(s.macName) - 1);
+          s.macName[sizeof(s.macName) - 1] = '\0';
+        }
       }
       if (doc["poke"].is<uint32_t>() || doc["poke"].is<int>()) {
         uint32_t p = doc["poke"].as<uint32_t>();
@@ -594,7 +799,17 @@ private:
     IslandState s = gState.snapshot();
     JsonDocument doc;
     doc["device"] = "AINotchIsland-ESP32S3";
-    doc["hostname"] = MDNS_HOSTNAME ".local";
+#ifdef BOARD_ESP32_8048S043C
+    doc["board"] = "esp32-8048s043c";
+#else
+    doc["board"] = "esp32s3-s3cam";
+#endif
+    doc["deviceId"] = s.deviceId;
+    doc["deviceName"] = s.deviceName;
+    doc["hostname"] = String(s.mdnsHost) + ".local";
+    doc["apSsid"] = s.apSsid;
+    doc["pairRequired"] = s.pairRequired;
+    doc["macName"] = s.macName;
     doc["netMode"] = (s.netMode == NET_WIFI_OK) ? "wifi"
                    : (s.netMode == NET_PORTAL_AP) ? "portal" : "connecting";
     doc["ssid"] = s.wifiSsid;
@@ -619,10 +834,13 @@ private:
   }
 
   void setupHttpRoutes() {
+    const char* headerKeys[] = { "X-AINotch-Pair" };
+    server_.collectHeaders(headerKeys, 1);
+
     auto sendCors = [this]() {
       server_.sendHeader("Access-Control-Allow-Origin", "*");
       server_.sendHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-      server_.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+      server_.sendHeader("Access-Control-Allow-Headers", "Content-Type,X-AINotch-Pair");
     };
 
     server_.on("/", HTTP_GET, [this]() {
@@ -658,8 +876,99 @@ private:
         server_.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_json\"}");
         return;
       }
+      String providedPair = server_.header("X-AINotch-Pair");
+      if (providedPair.isEmpty() && doc["pair"].is<const char*>()) {
+        providedPair = doc["pair"].as<const char*>();
+      }
+      if (!isPairAuthorized(providedPair)) {
+        gState.update([](IslandState& s) { s.lastRejectedMs = millis(); });
+        Serial.printf("[Auth] Rejected /api/state (wrong/missing PIN, got='%s')\n", providedPair.c_str());
+        JsonDocument res;
+        res["ok"] = false;
+        res["error"] = "pair_code_mismatch";
+        res["deviceId"] = deviceId_;
+        res["deviceName"] = deviceName_;
+        String out;
+        serializeJson(res, out);
+        server_.send(401, "application/json", out);
+        return;
+      }
       applyStateJson(doc, LINK_WIFI);
       server_.send(200, "application/json", "{\"ok\":true}");
+    });
+
+    server_.on("/api/device", HTTP_OPTIONS, [this, sendCors]() {
+      sendCors();
+      server_.send(204);
+    });
+
+    server_.on("/api/device", HTTP_POST, [this, sendCors]() {
+      sendCors();
+      JsonDocument doc;
+      if (deserializeJson(doc, server_.arg("plain"))) {
+        server_.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_json\"}");
+        return;
+      }
+      // In AP setup mode allow direct setup; on shared WiFi require current PIN when lock is ON
+      if (!apActive_) {
+        String providedPair = server_.header("X-AINotch-Pair");
+        if (providedPair.isEmpty() && doc["pair"].is<const char*>()) {
+          providedPair = doc["pair"].as<const char*>();
+        }
+        if (!isPairAuthorized(providedPair)) {
+          server_.send(401, "application/json", "{\"ok\":false,\"error\":\"pair_code_mismatch\"}");
+          return;
+        }
+      }
+      bool changed = false;
+      bool pairRotated = false;
+      if (doc["deviceName"].is<const char*>()) {
+        String n = doc["deviceName"].as<const char*>();
+        n.trim();
+        if (n.length() >= 1 && n.length() <= 24) {
+          deviceName_ = n;
+          changed = true;
+        }
+      }
+      if (doc["pairRequired"].is<bool>()) {
+        pairRequired_ = doc["pairRequired"].as<bool>();
+        changed = true;
+      }
+      if (doc["regeneratePair"].is<bool>() && doc["regeneratePair"].as<bool>()) {
+        pairCode_ = generateRandomPairCode();
+        changed = true;
+        pairRotated = true;
+      } else if (doc["newPairCode"].is<const char*>()) {
+        String np = doc["newPairCode"].as<const char*>();
+        np.trim();
+        np.toUpperCase();
+        if (np.length() >= 4 && np.length() <= 8) {
+          pairCode_ = np;
+          changed = true;
+          pairRotated = true;
+        }
+      }
+      if (changed) {
+        persistDeviceIdentityToNvs();
+        if (pairRotated) {
+          gState.update([](IslandState& s) {
+            s.linkSource = LINK_NONE;
+            s.macName[0] = '\0';
+          });
+          Serial.printf("[Identity] Rotated pairCode -> %s (old Macs unbound)\n", pairCode_.c_str());
+        }
+      }
+      JsonDocument res;
+      res["ok"] = true;
+      res["deviceId"] = deviceId_;
+      res["deviceName"] = deviceName_;
+      res["pairRequired"] = pairRequired_;
+      if (pairRotated || apActive_) {
+        res["pairCode"] = pairCode_;
+      }
+      String out;
+      serializeJson(res, out);
+      server_.send(200, "application/json", out);
     });
 
     server_.on("/api/config", HTTP_POST, [this, sendCors]() {

@@ -339,31 +339,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(pushMenuItem)
 
         // ESP32-S3 Desk Hardware Island submenu
-        let espMenuItem = NSMenuItem(title: coordinator.hardwareBridge.menuStatusTitle, action: nil, keyEquivalent: "")
+        let bridge = coordinator.hardwareBridge
+        let espMenuItem = NSMenuItem(title: bridge.menuStatusTitle, action: nil, keyEquivalent: "")
         let espSubmenu = NSMenu()
         let espEnableItem = NSMenuItem(
-            title: coordinator.hardwareBridge.isEnabled ? "✓ 开启 ESP32 局域网实时联动" : "开启 ESP32 局域网实时联动",
+            title: bridge.isEnabled ? "✓ 开启 ESP32 局域网实时联动" : "开启 ESP32 局域网实时联动",
             action: #selector(toggleESP32BridgeAction),
             keyEquivalent: ""
         )
         espEnableItem.target = self
         espSubmenu.addItem(espEnableItem)
 
+        let pinDisplay = bridge.pairCode.isEmpty ? "未设置" : bridge.pairCode
+        let pinPrefix = bridge.pairingRejected ? "⚠️ " : "🔐 "
+        let espPinItem = NSMenuItem(
+            title: "\(pinPrefix)绑定配对码（当前：\(pinDisplay)）...",
+            action: #selector(configureESP32PairCodeAction),
+            keyEquivalent: ""
+        )
+        espPinItem.target = self
+        espSubmenu.addItem(espPinItem)
+
+        espSubmenu.addItem(.separator())
+
+        if bridge.discoveredDevices.isEmpty {
+            let noneItem = NSMenuItem(title: "未发现局域网设备（正在搜索...）", action: nil, keyEquivalent: "")
+            noneItem.isEnabled = false
+            espSubmenu.addItem(noneItem)
+        } else {
+            let header = NSMenuItem(title: "已发现的桌宠设备（点击切换绑定）：", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            espSubmenu.addItem(header)
+            let activeID = bridge.activeDevice?.id
+            for dev in bridge.discoveredDevices {
+                let isSelected = bridge.customHost.isEmpty && (dev.id == activeID)
+                let lockMark = dev.pairRequired ? "🔐" : ""
+                let title = "\(isSelected ? "✓ " : "    ")\(dev.deviceName)（\(dev.ip) · \(dev.boardShortLabel)）\(lockMark)"
+                let item = NSMenuItem(title: title, action: #selector(selectESP32DeviceAction(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = dev.id
+                espSubmenu.addItem(item)
+            }
+        }
+
+        let espRefreshItem = NSMenuItem(title: "刷新局域网设备列表", action: #selector(refreshESP32DevicesAction), keyEquivalent: "")
+        espRefreshItem.target = self
+        espSubmenu.addItem(espRefreshItem)
+
+        espSubmenu.addItem(.separator())
+
+        let espRenameItem = NSMenuItem(
+            title: "修改板子设备名（\(bridge.effectiveDeviceLabel)）...",
+            action: #selector(renameESP32DeviceAction),
+            keyEquivalent: ""
+        )
+        espRenameItem.target = self
+        espSubmenu.addItem(espRenameItem)
+
         let espSyncItem = NSMenuItem(title: "立即同步状态 & 互动测试", action: #selector(syncESP32NowAction), keyEquivalent: "")
         espSyncItem.target = self
         espSubmenu.addItem(espSyncItem)
 
         let espConsoleItem = NSMenuItem(
-            title: "打开 ESP32 网页控制台（\(coordinator.hardwareBridge.effectiveHost)）",
+            title: "打开 ESP32 网页控制台（\(bridge.effectiveHost)）",
             action: #selector(openESP32ConsoleAction),
             keyEquivalent: ""
         )
         espConsoleItem.target = self
         espSubmenu.addItem(espConsoleItem)
 
-        let hostHint = coordinator.hardwareBridge.customHost.isEmpty ? "自动发现 ainotch.local" : coordinator.hardwareBridge.customHost
+        let hostHint = bridge.customHost.isEmpty ? "自动发现" : bridge.customHost
         let espHostItem = NSMenuItem(
-            title: "指定 ESP32 地址（当前：\(hostHint)）...",
+            title: "手动指定 ESP32 地址（当前：\(hostHint)）...",
             action: #selector(configureESP32HostAction),
             keyEquivalent: ""
         )
@@ -1322,13 +1369,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func configureESP32HostAction() {
         let alert = NSAlert()
-        alert.messageText = "设置 ESP32 桌面副屏地址"
-        alert.informativeText = "留空则自动通过局域网 Bonjour（ainotch.local）发现；如果路由器禁用了 mDNS，可填局域网 IP（例如 192.168.1.88）。"
+        alert.messageText = "手动指定 ESP32 桌面副屏地址"
+        alert.informativeText = "留空则自动通过局域网 Bonjour 发现；如果路由器禁用了 mDNS，可填局域网 IP（例如 192.168.31.180）。"
         alert.addButton(withTitle: "保存")
         alert.addButton(withTitle: "取消")
 
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.placeholderString = "留空 = 自动发现 ainotch.local"
+        input.placeholderString = "留空 = 自动发现设备"
         input.stringValue = coordinator.hardwareBridge.customHost
         alert.accessoryView = input
 
@@ -1336,6 +1383,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if alert.runModal() == .alertFirstButtonReturn {
             coordinator.hardwareBridge.customHost = input.stringValue
             coordinator.syncHardwareBridge(force: true)
+        }
+    }
+
+    @objc private func configureESP32PairCodeAction() {
+        let bridge = coordinator.hardwareBridge
+        let alert = NSAlert()
+        alert.messageText = "绑定 ESP32 配对码（\(bridge.effectiveDeviceLabel)）"
+        alert.informativeText = "请输入板子屏幕上显示的 4 位配对码（PIN）。绑定后只有这台 Mac 能同步状态，防止多台电脑串台。"
+        alert.addButton(withTitle: "绑定并同步")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        input.placeholderString = "例如 2ECC"
+        input.stringValue = bridge.pairCode
+        alert.accessoryView = input
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            bridge.pairCode = input.stringValue
+            coordinator.syncHardwareBridge(force: true)
+        }
+    }
+
+    @objc private func selectESP32DeviceAction(_ sender: NSMenuItem) {
+        guard let devId = sender.representedObject as? String,
+              let dev = coordinator.hardwareBridge.discoveredDevices.first(where: { $0.id == devId }) else {
+            return
+        }
+        coordinator.hardwareBridge.selectDevice(dev)
+        coordinator.syncHardwareBridge(force: true)
+    }
+
+    @objc private func refreshESP32DevicesAction() {
+        coordinator.hardwareBridge.refreshDiscovery()
+    }
+
+    @objc private func renameESP32DeviceAction() {
+        let bridge = coordinator.hardwareBridge
+        let alert = NSAlert()
+        alert.messageText = "修改 ESP32 板子设备名"
+        alert.informativeText = "建议使用英文/数字短名（如 Desk-4.3 / Office-Pro），会同步显示在板子屏幕和局域网发现列表里。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        input.placeholderString = "例如 Desk-4.3"
+        input.stringValue = bridge.activeDevice?.deviceName ?? ""
+        alert.accessoryView = input
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            let newName = input.stringValue
+            bridge.renameActiveDevice(to: newName) { ok, errMsg in
+                if !ok, let errMsg {
+                    let errAlert = NSAlert()
+                    errAlert.messageText = "修改设备名失败"
+                    errAlert.informativeText = errMsg
+                    errAlert.runModal()
+                }
+            }
         }
     }
 
