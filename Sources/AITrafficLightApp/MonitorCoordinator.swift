@@ -65,7 +65,11 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var hoverToExpand: Bool = true
     @Published public var autoReadGreen: Bool = true
     @Published public private(set) var disabledApps: Set<AIApp> = []
-    @Published public var previewMoodOverride: IslandMood? = nil
+    @Published public var previewMoodOverride: IslandMood? = nil {
+        didSet {
+            syncHardwareBridge(force: true)
+        }
+    }
     @Published public var isIslandVisible: Bool = true
     @Published public private(set) var pokeNonce: Int = 0
     @Published public private(set) var pokeToastText: String? = nil
@@ -87,6 +91,7 @@ public final class MonitorCoordinator: ObservableObject {
     private let localUsageMonitor: LocalUsageMonitor
     private let remotePushNotifier: RemotePushNotifier
     private let hookManager: ClaudeHookManager
+    public let hardwareBridge: ESP32HardwareBridge
 
     private enum FrontmostTarget: Equatable {
         case antigravity
@@ -152,7 +157,8 @@ public final class MonitorCoordinator: ObservableObject {
         clineMonitor: ClineMonitor = ClineMonitor(),
         localUsageMonitor: LocalUsageMonitor = LocalUsageMonitor(),
         remotePushNotifier: RemotePushNotifier = RemotePushNotifier(),
-        hookManager: ClaudeHookManager = ClaudeHookManager()
+        hookManager: ClaudeHookManager = ClaudeHookManager(),
+        hardwareBridge: ESP32HardwareBridge? = nil
     ) {
         self.stateStore = stateStore
         self.antigravityMonitor = antigravityMonitor
@@ -167,6 +173,7 @@ public final class MonitorCoordinator: ObservableObject {
         self.localUsageMonitor = localUsageMonitor
         self.remotePushNotifier = remotePushNotifier
         self.hookManager = hookManager
+        self.hardwareBridge = hardwareBridge ?? ESP32HardwareBridge()
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
         if let rawTheme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey) {
@@ -413,6 +420,7 @@ public final class MonitorCoordinator: ObservableObject {
     public func selectTheme(_ newTheme: IslandTheme) {
         theme = newTheme
         UserDefaults.standard.set(newTheme.rawValue, forKey: Self.themeDefaultsKey)
+        syncHardwareBridge(force: true)
     }
 
     public func setHoverToExpand(_ enabled: Bool) {
@@ -448,6 +456,7 @@ public final class MonitorCoordinator: ObservableObject {
         pokeNonce += 1
         isPokeActive = true
         pokeToastText = theme.pokeMessage(count: pokeNonce)
+        syncHardwareBridge(force: true)
         pokeClearTask?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
@@ -465,6 +474,43 @@ public final class MonitorCoordinator: ObservableObject {
         }
         pokeActiveEndTask = activeWork
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.45, execute: activeWork)
+    }
+
+    public func syncHardwareBridge(force: Bool = false) {
+        let mood = activeMood
+        let priorityTask = effectiveTasks.first { task in
+            switch mood {
+            case .attention: return task.state == .red
+            case .working: return task.state == .yellow
+            case .done: return task.state == .green
+            case .idle: return false
+            }
+        }
+        let appLabel: String
+        if let app = priorityTask?.app {
+            switch app {
+            case .antigravity: appLabel = "Antigravity"
+            case .codex: appLabel = "Codex"
+            case .claude: appLabel = "Claude"
+            case .workBuddy: appLabel = "WorkBuddy"
+            case .cursor: appLabel = "Cursor"
+            case .qwenWork: appLabel = "QwenWork"
+            case .openCode: appLabel = "OpenCode"
+            case .cline: appLabel = "Cline/Roo"
+            }
+        } else {
+            appLabel = ""
+        }
+        let payload = ESP32HardwarePayload(
+            skin: theme.rawValue,
+            mood: mood.rawValue,
+            red: redCount,
+            yellow: yellowCount,
+            green: greenCount,
+            activeApp: appLabel,
+            poke: pokeNonce
+        )
+        hardwareBridge.sync(payload: payload, force: force)
     }
 
     /// Detects macOS Low Power Mode or unplugged battery power (IOKit.ps, 0 permissions).
@@ -523,6 +569,8 @@ public final class MonitorCoordinator: ObservableObject {
             }
         }
         refreshNow()
+        hardwareBridge.start()
+        syncHardwareBridge(force: true)
 
         pollTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: pollQueue)
@@ -539,6 +587,7 @@ public final class MonitorCoordinator: ObservableObject {
     public func stop() {
         pollTimer?.cancel()
         pollTimer = nil
+        hardwareBridge.stop()
         pokeClearTask?.cancel()
         pokeClearTask = nil
         pokeActiveEndTask?.cancel()
@@ -658,6 +707,7 @@ public final class MonitorCoordinator: ObservableObject {
                 }
                 self.lastUpdated = now
                 self.evaluateAutoRead(now: now)
+                self.syncHardwareBridge()
                 if self.pendingRefresh {
                     self.pendingRefresh = false
                     self.refreshNow()
@@ -720,6 +770,7 @@ public final class MonitorCoordinator: ObservableObject {
             store.markRead(task: task, now: now)
         }
         refreshNow()
+        syncHardwareBridge(force: true)
     }
 
     public func markAllGreenRead() {
@@ -737,6 +788,7 @@ public final class MonitorCoordinator: ObservableObject {
             store.markAllGreenRead(currentTasks: snapshot, now: now)
         }
         refreshNow()
+        syncHardwareBridge(force: true)
     }
 
     public func toggleClaudeHook() {

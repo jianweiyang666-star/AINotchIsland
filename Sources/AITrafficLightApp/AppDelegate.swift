@@ -338,6 +338,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pushMenuItem.target = self
         menu.addItem(pushMenuItem)
 
+        // ESP32-S3 Desk Hardware Island submenu
+        let espMenuItem = NSMenuItem(title: coordinator.hardwareBridge.menuStatusTitle, action: nil, keyEquivalent: "")
+        let espSubmenu = NSMenu()
+        let espEnableItem = NSMenuItem(
+            title: coordinator.hardwareBridge.isEnabled ? "✓ 开启 ESP32 局域网实时联动" : "开启 ESP32 局域网实时联动",
+            action: #selector(toggleESP32BridgeAction),
+            keyEquivalent: ""
+        )
+        espEnableItem.target = self
+        espSubmenu.addItem(espEnableItem)
+
+        let espSyncItem = NSMenuItem(title: "立即同步状态 & 互动测试", action: #selector(syncESP32NowAction), keyEquivalent: "")
+        espSyncItem.target = self
+        espSubmenu.addItem(espSyncItem)
+
+        let espConsoleItem = NSMenuItem(
+            title: "打开 ESP32 网页控制台（\(coordinator.hardwareBridge.effectiveHost)）",
+            action: #selector(openESP32ConsoleAction),
+            keyEquivalent: ""
+        )
+        espConsoleItem.target = self
+        espSubmenu.addItem(espConsoleItem)
+
+        let hostHint = coordinator.hardwareBridge.customHost.isEmpty ? "自动发现 ainotch.local" : coordinator.hardwareBridge.customHost
+        let espHostItem = NSMenuItem(
+            title: "指定 ESP32 地址（当前：\(hostHint)）...",
+            action: #selector(configureESP32HostAction),
+            keyEquivalent: ""
+        )
+        espHostItem.target = self
+        espSubmenu.addItem(espHostItem)
+        espMenuItem.submenu = espSubmenu
+        menu.addItem(espMenuItem)
+
         // Showcase animation preview submenu
         let previewLabel: String
         if let override = coordinator.previewMoodOverride {
@@ -1266,6 +1300,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? FileManager.default.removeItem(at: plistURL)
         } else {
             installLaunchAgent(at: plistURL)
+        }
+    }
+
+    @objc private func toggleESP32BridgeAction() {
+        coordinator.hardwareBridge.isEnabled.toggle()
+        if coordinator.hardwareBridge.isEnabled {
+            coordinator.syncHardwareBridge(force: true)
+        }
+    }
+
+    @objc private func syncESP32NowAction() {
+        coordinator.pokeCompanion()
+    }
+
+    @objc private func openESP32ConsoleAction() {
+        if let url = coordinator.hardwareBridge.consoleURL {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func configureESP32HostAction() {
+        let alert = NSAlert()
+        alert.messageText = "设置 ESP32 桌面副屏地址"
+        alert.informativeText = "留空则自动通过局域网 Bonjour（ainotch.local）发现；如果路由器禁用了 mDNS，可填局域网 IP（例如 192.168.1.88）。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.placeholderString = "留空 = 自动发现 ainotch.local"
+        input.stringValue = coordinator.hardwareBridge.customHost
+        alert.accessoryView = input
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            coordinator.hardwareBridge.customHost = input.stringValue
+            coordinator.syncHardwareBridge(force: true)
         }
     }
 
